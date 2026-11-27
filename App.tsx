@@ -31,7 +31,6 @@ import WebDevelopment from './pages/WebDevelopment';
 import MobileDevelopment from './pages/MobileDevelopment';
 import GraphicDesign from './pages/GraphicDesign';
 import ManagementConsultant from './pages/ManagementConsultant';
-import ITOutsourcing from './pages/ITOutsourcing';
 import KnowledgeProcessOptimization from './pages/KnowledgeProcessOptimization';
 import PVCCardPrinting from './pages/PVCCardPrinting';
 import ESmartTeam from './pages/ESmartTeam';
@@ -139,7 +138,6 @@ function App() {
                       <Route path="/services/mobile-development" element={<MobileDevelopment />} />
                       <Route path="/services/graphic-design" element={<GraphicDesign />} />
                       <Route path="/services/management-consultant" element={<ManagementConsultant />} />
-                      <Route path="/services/it-outsourcing" element={<ITOutsourcing />} />
                       <Route path="/services/kpo" element={<KnowledgeProcessOptimization />} />
                       <Route path="/services/pvc-card-printing" element={<PVCCardPrinting />} />
                       <Route path="/products" element={<Products />} />

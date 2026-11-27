@@ -4,7 +4,7 @@ import { Link, useLocation } from 'react-router-dom';
 import * as LucideIcons from 'lucide-react';
 import { 
   Menu, X, Sun, Moon, ChevronDown, 
-  Layout, Smartphone, Palette, Globe,
+  Layout, Smartphone, Palette,
   Users, Briefcase
 } from 'lucide-react';
 import { useContent } from '../hooks/useContent';
@@ -21,7 +21,6 @@ const serviceItems = [
   { name: 'Web Design & Development', href: '/services/web-development', icon: <Layout size={18} /> },
   { name: 'Mobile App Development', href: '/services/mobile-development', icon: <Smartphone size={18} /> },
   { name: 'Graphic Design', href: '/services/graphic-design', icon: <Palette size={18} /> },
-  { name: 'IT Outsourcing Work', href: '/services/it-outsourcing', icon: <Globe size={18} /> },
 ];
 
 const partnerItems = [
