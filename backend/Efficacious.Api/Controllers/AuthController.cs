@@ -1,5 +1,7 @@
 using Efficacious.Api.Data;
+using Efficacious.Api.Security;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace Efficacious.Api.Controllers;
@@ -16,14 +18,23 @@ public class AuthController : ControllerBase
 {
     private readonly AppDbContext _context;
     private readonly IConfiguration _configuration;
+    private readonly AuthLockoutService _lockout;
+    private readonly ILogger<AuthController> _logger;
 
-    public AuthController(AppDbContext context, IConfiguration configuration)
+    public AuthController(
+        AppDbContext context,
+        IConfiguration configuration,
+        AuthLockoutService lockout,
+        ILogger<AuthController> logger)
     {
         _context = context;
         _configuration = configuration;
+        _lockout = lockout;
+        _logger = logger;
     }
 
     [HttpPost("login")]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> Login([FromBody] LoginRequest request)
     {
         try
@@ -31,7 +42,7 @@ public class AuthController : ControllerBase
             var email = (request?.Email ?? string.Empty).Trim().ToLowerInvariant();
             var password = (request?.Password ?? string.Empty).Trim();
 
-            if (string.IsNullOrEmpty(email) || string.IsNullOrEmpty(password))
+            if (string.IsNullOrEmpty(email) || string.IsNullOrEmpty(password) || email.Length > 200 || password.Length > 200)
             {
                 return Unauthorized(new
                 {
@@ -40,7 +51,21 @@ public class AuthController : ControllerBase
                 });
             }
 
-            // 1. Check SQLite AdminUsers table
+            var ip = SecurityHardeningMiddleware.GetClientIp(HttpContext);
+            var lockoutKey = $"{ip}:{email}";
+
+            if (_lockout.IsLockedOut(lockoutKey, out var retryAfter))
+            {
+                var mins = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalMinutes));
+                _logger.LogWarning("[Auth] Locked-out login attempt blocked for {Email} from {IP}", email, ip);
+                return StatusCode(StatusCodes.Status429TooManyRequests, new
+                {
+                    success = false,
+                    error = $"Too many failed login attempts. Please wait {mins} minute(s) before trying again."
+                });
+            }
+
+            // 1. Check AdminUsers table with constant-time PBKDF2 verification
             try
             {
                 var dbUser = await _context.AdminUsers
@@ -48,23 +73,33 @@ public class AuthController : ControllerBase
 
                 if (dbUser != null)
                 {
-                    if (dbUser.PasswordHash == password)
+                    if (AdminAuthHelper.VerifyPassword(password, dbUser.PasswordHash, out var needsRehash))
                     {
+                        _lockout.Reset(lockoutKey);
                         try
                         {
+                            if (needsRehash)
+                            {
+                                dbUser.PasswordHash = AdminAuthHelper.HashPassword(password);
+                            }
                             dbUser.LastLoginAt = DateTime.UtcNow.ToString("o");
                             await _context.SaveChangesAsync();
                         }
                         catch (Exception saveEx)
                         {
-                            // Non-critical: allow login even if SQLite DB file has read-only permissions on IIS
-                            Console.WriteLine($"[Auth] Notice: Could not update LastLoginAt: {saveEx.Message}");
+                            _logger.LogWarning("[Auth] Notice: Could not update LastLoginAt/hash: {Msg}", saveEx.Message);
                         }
+
+                        var token = AdminAuthHelper.GenerateToken(
+                            _configuration,
+                            dbUser.Id.ToString(),
+                            dbUser.Email,
+                            dbUser.Role);
 
                         return Ok(new
                         {
                             success = true,
-                            token = Guid.NewGuid().ToString("N"),
+                            token,
                             user = new
                             {
                                 uid = dbUser.Id.ToString(),
@@ -74,32 +109,37 @@ public class AuthController : ControllerBase
                             }
                         });
                     }
-                    else
+
+                    _lockout.RecordFailure(lockoutKey);
+                    return Unauthorized(new
                     {
-                        // Explicitly reject when password does not match
-                        return Unauthorized(new
-                        {
-                            success = false,
-                            error = "Invalid email or password. Please verify your admin credentials."
-                        });
-                    }
+                        success = false,
+                        error = "Invalid email or password. Please verify your admin credentials."
+                    });
                 }
             }
             catch (Exception dbEx)
             {
-                Console.WriteLine($"[Auth] Database user lookup failed, falling back to configuration: {dbEx.Message}");
+                _logger.LogWarning("[Auth] Database user lookup error: {Msg}", dbEx.Message);
             }
 
-            // 2. Strict fallback to appsettings.json if database user record is not found or DB has issues
+            // 2. Fallback to configured administrator credentials when DB record is absent
             var configuredEmail = (_configuration["Admin:Email"] ?? "admin@efficacious.co.in").Trim().ToLowerInvariant();
             var configuredPass = (_configuration["Admin:Password"] ?? "Admin@123").Trim();
 
-            if (email == configuredEmail && password == configuredPass)
+            if (email == configuredEmail && AdminAuthHelper.VerifyPassword(password, configuredPass, out _))
             {
+                _lockout.Reset(lockoutKey);
+                var token = AdminAuthHelper.GenerateToken(
+                    _configuration,
+                    "admin_user_01",
+                    configuredEmail,
+                    "SuperAdmin");
+
                 return Ok(new
                 {
                     success = true,
-                    token = Guid.NewGuid().ToString("N"),
+                    token,
                     user = new
                     {
                         uid = "admin_user_01",
@@ -110,6 +150,7 @@ public class AuthController : ControllerBase
                 });
             }
 
+            _lockout.RecordFailure(lockoutKey);
             return Unauthorized(new
             {
                 success = false,
@@ -118,11 +159,11 @@ public class AuthController : ControllerBase
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[Auth] Critical login error: {ex}");
+            _logger.LogError(ex, "[Auth] Critical login error");
             return StatusCode(500, new
             {
                 success = false,
-                error = "Authentication server error: " + ex.Message
+                error = "Authentication service temporarily unavailable. Please try again shortly."
             });
         }
     }
@@ -130,6 +171,7 @@ public class AuthController : ControllerBase
     [HttpGet("verify")]
     public IActionResult Verify()
     {
-        return Ok(new { status = "active", auth = "ASP.NET Core Admin Auth" });
+        var isAuthenticated = AdminAuthHelper.ValidateHttpRequest(HttpContext, _configuration, out _);
+        return Ok(new { status = "active", authenticated = isAuthenticated, auth = "ASP.NET Core HMAC-SHA256 JWT" });
     }
 }

@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
-import { api } from '../services/api';
+import { api, AUTH_TOKEN_KEY } from '../services/api';
 import { useToast } from './useToast';
 
 export interface AdminUser {
@@ -69,6 +69,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       sessionStorage.setItem(LOGOUT_REASON_KEY, 'inactivity');
       localStorage.removeItem(AUTH_STORAGE_KEY);
+      localStorage.removeItem(AUTH_TOKEN_KEY);
       localStorage.removeItem(LAST_ACTIVITY_KEY);
     } catch {
       // ignore
@@ -91,14 +92,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setSecondsRemaining(60);
   }, []);
 
-  // Initial session restoration with expired check
+  // Initial session restoration with expired & signed-token check
   useEffect(() => {
     try {
       const stored = localStorage.getItem(AUTH_STORAGE_KEY);
+      const token = localStorage.getItem(AUTH_TOKEN_KEY);
       const lastActivityStr = localStorage.getItem(LAST_ACTIVITY_KEY);
       const timeoutLimit = getInactivityTimeout();
 
-      if (stored) {
+      if (stored && token) {
         const parsed = JSON.parse(stored);
         if (parsed?.uid && parsed?.email) {
           if (lastActivityStr) {
@@ -106,6 +108,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             if (!isNaN(lastActive) && Date.now() - lastActive >= timeoutLimit) {
               // Session expired while user was away
               localStorage.removeItem(AUTH_STORAGE_KEY);
+              localStorage.removeItem(AUTH_TOKEN_KEY);
               localStorage.removeItem(LAST_ACTIVITY_KEY);
               sessionStorage.setItem(LOGOUT_REASON_KEY, 'inactivity');
               setUser(null);
@@ -118,9 +121,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           lastActivityRef.current = now;
           localStorage.setItem(LAST_ACTIVITY_KEY, now.toString());
         }
+      } else if (stored && !token) {
+        // Legacy pre-token session: clear cleanly so admin re-authenticates with signed JWT
+        localStorage.removeItem(AUTH_STORAGE_KEY);
+        localStorage.removeItem(LAST_ACTIVITY_KEY);
       }
     } catch {
       localStorage.removeItem(AUTH_STORAGE_KEY);
+      localStorage.removeItem(AUTH_TOKEN_KEY);
       localStorage.removeItem(LAST_ACTIVITY_KEY);
     } finally {
       setLoading(false);
@@ -242,12 +250,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = async (email: string, password: string): Promise<{ success: boolean; error?: string }> => {
     try {
       const res = await api.login(email, password);
-      if (res.success && res.user) {
+      if (res.success && res.user && res.token) {
         const now = Date.now();
         lastActivityRef.current = now;
         lastThrottledRef.current = now;
         setUser(res.user);
         localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(res.user));
+        localStorage.setItem(AUTH_TOKEN_KEY, res.token);
         localStorage.setItem(LAST_ACTIVITY_KEY, now.toString());
         sessionStorage.removeItem(LOGOUT_REASON_KEY);
         return { success: true };
@@ -267,6 +276,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = (reason?: string) => {
     try {
       localStorage.removeItem(AUTH_STORAGE_KEY);
+      localStorage.removeItem(AUTH_TOKEN_KEY);
       localStorage.removeItem(LAST_ACTIVITY_KEY);
       if (reason === 'inactivity') {
         sessionStorage.setItem(LOGOUT_REASON_KEY, 'inactivity');

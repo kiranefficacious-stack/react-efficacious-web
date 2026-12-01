@@ -1,7 +1,11 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Efficacious.Api.Data;
 using Efficacious.Api.Models;
+using Efficacious.Api.Security;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.OutputCaching;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace Efficacious.Api.Controllers;
@@ -34,18 +38,26 @@ public class QaItemDto
 public class ChatController : ControllerBase
 {
     private readonly AppDbContext _context;
+    private readonly IConfiguration _configuration;
+    private readonly IOutputCacheStore _cacheStore;
+    private static readonly Regex SafeSessionIdRegex = new(@"^[a-zA-Z0-9_-]{8,80}$", RegexOptions.Compiled);
 
-    public ChatController(AppDbContext context)
+    public ChatController(AppDbContext context, IConfiguration configuration, IOutputCacheStore cacheStore)
     {
         _context = context;
+        _configuration = configuration;
+        _cacheStore = cacheStore;
     }
 
     [HttpGet("sessions")]
+    [AdminAuthorize]
     public async Task<IActionResult> GetSessions()
     {
         var sessions = await _context.ChatSessions
+            .AsNoTracking()
             .Where(s => s.Status != "deleted")
             .OrderByDescending(s => s.LastMessageTime)
+            .Take(300)
             .ToListAsync();
         return Ok(sessions);
     }
@@ -53,14 +65,21 @@ public class ChatController : ControllerBase
     [HttpGet("sessions/{sessionId}")]
     public async Task<IActionResult> GetSession(string sessionId)
     {
-        var session = await _context.ChatSessions.FindAsync(sessionId);
+        if (string.IsNullOrWhiteSpace(sessionId) || !SafeSessionIdRegex.IsMatch(sessionId))
+            return BadRequest(new { error = "Invalid session ID format" });
+
+        var session = await _context.ChatSessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId);
         if (session == null) return NotFound();
         return Ok(session);
     }
 
     [HttpPatch("sessions/{sessionId}")]
+    [AdminAuthorize]
     public async Task<IActionResult> UpdateSession(string sessionId, [FromBody] UpdateSessionDto dto)
     {
+        if (string.IsNullOrWhiteSpace(sessionId) || !SafeSessionIdRegex.IsMatch(sessionId))
+            return BadRequest(new { error = "Invalid session ID" });
+
         var session = await _context.ChatSessions.FindAsync(sessionId);
         if (session == null) return NotFound();
 
@@ -74,8 +93,12 @@ public class ChatController : ControllerBase
     }
 
     [HttpDelete("sessions/{sessionId}")]
+    [AdminAuthorize]
     public async Task<IActionResult> DeleteSession(string sessionId)
     {
+        if (string.IsNullOrWhiteSpace(sessionId) || !SafeSessionIdRegex.IsMatch(sessionId))
+            return BadRequest(new { error = "Invalid session ID" });
+
         var session = await _context.ChatSessions.FindAsync(sessionId);
         if (session == null) return NotFound();
 
@@ -85,6 +108,7 @@ public class ChatController : ControllerBase
     }
 
     [HttpDelete("sessions/inactive/clear")]
+    [AdminAuthorize]
     public async Task<IActionResult> ClearInactiveSessions()
     {
         var resolved = await _context.ChatSessions.Where(s => s.Status == "resolved").ToListAsync();
@@ -94,16 +118,36 @@ public class ChatController : ControllerBase
     }
 
     [HttpPost("sessions/{sessionId}/messages")]
+    [EnableRateLimiting("chat")]
     public async Task<IActionResult> AddMessage(string sessionId, [FromBody] ChatMessageDto dto)
     {
+        if (string.IsNullOrWhiteSpace(sessionId) || !SafeSessionIdRegex.IsMatch(sessionId))
+            return BadRequest(new { error = "Invalid session ID" });
+
+        var sender = (dto?.Sender ?? "user").Trim().ToLowerInvariant();
+        if (sender != "user" && sender != "bot" && sender != "admin")
+            return BadRequest(new { error = "Invalid sender type" });
+
+        // Prevent unauthenticated visitors from spoofing Admin support messages
+        if (sender == "admin" && !AdminAuthHelper.ValidateHttpRequest(HttpContext, _configuration, out _))
+        {
+            return Unauthorized(new { error = "Admin authorization required to send admin messages." });
+        }
+
+        var messageText = (dto?.Text ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(messageText))
+            return BadRequest(new { error = "Message text cannot be empty." });
+        if (messageText.Length > 2000)
+            messageText = messageText.Substring(0, 2000);
+
         var session = await _context.ChatSessions.FindAsync(sessionId);
         var now = DateTime.UtcNow.ToString("o");
 
         var newMsg = new
         {
             id = Guid.NewGuid().ToString("N"),
-            text = dto.Text ?? string.Empty,
-            sender = dto.Sender ?? "user",
+            text = messageText,
+            sender,
             timestamp = now
         };
 
@@ -113,16 +157,16 @@ public class ChatController : ControllerBase
             session = new ChatSession
             {
                 Id = sessionId,
-                CustomerName = dto.UserName ?? "Visitor",
-                Email = dto.UserEmail ?? string.Empty,
-                Mobile = dto.UserMobile ?? string.Empty,
+                CustomerName = Truncate(dto?.UserName, 100, "Visitor"),
+                Email = Truncate(dto?.UserEmail, 150, string.Empty),
+                Mobile = Truncate(dto?.UserMobile, 30, string.Empty),
                 Status = "active",
-                LastMessage = dto.Text ?? string.Empty,
+                LastMessage = messageText,
                 LastMessageTime = now,
                 MessagesJson = JsonSerializer.Serialize(msgs),
-                UnreadAdmin = dto.Sender == "user" ? 1 : 0,
-                UnreadUser = dto.Sender == "admin" ? 1 : 0,
-                AdminJoined = dto.Sender == "admin"
+                UnreadAdmin = sender == "user" ? 1 : 0,
+                UnreadUser = sender == "admin" ? 1 : 0,
+                AdminJoined = sender == "admin"
             };
             _context.ChatSessions.Add(session);
         }
@@ -134,19 +178,25 @@ public class ChatController : ControllerBase
                 try { msgs = JsonSerializer.Deserialize<List<JsonElement>>(session.MessagesJson) ?? new List<JsonElement>(); } catch { }
             }
 
+            // Cap session history size to prevent unbounded storage growth DoS
+            if (msgs.Count >= 200)
+            {
+                msgs = msgs.Skip(msgs.Count - 199).ToList();
+            }
+
             var updatedList = new List<object>(msgs.Cast<object>()) { newMsg };
             session.MessagesJson = JsonSerializer.Serialize(updatedList);
-            session.LastMessage = dto.Text ?? string.Empty;
+            session.LastMessage = messageText;
             session.LastMessageTime = now;
-            if (!string.IsNullOrWhiteSpace(dto.UserName)) session.CustomerName = dto.UserName;
-            if (!string.IsNullOrWhiteSpace(dto.UserEmail)) session.Email = dto.UserEmail;
-            if (!string.IsNullOrWhiteSpace(dto.UserMobile)) session.Mobile = dto.UserMobile;
+            if (!string.IsNullOrWhiteSpace(dto?.UserName)) session.CustomerName = Truncate(dto.UserName, 100, session.CustomerName ?? "Visitor");
+            if (!string.IsNullOrWhiteSpace(dto?.UserEmail)) session.Email = Truncate(dto.UserEmail, 150, session.Email ?? string.Empty);
+            if (!string.IsNullOrWhiteSpace(dto?.UserMobile)) session.Mobile = Truncate(dto.UserMobile, 30, session.Mobile ?? string.Empty);
 
-            if (dto.Sender == "user")
+            if (sender == "user")
             {
                 session.UnreadAdmin += 1;
             }
-            else if (dto.Sender == "admin")
+            else if (sender == "admin")
             {
                 session.UnreadUser += 1;
                 session.AdminJoined = true;
@@ -159,39 +209,45 @@ public class ChatController : ControllerBase
 
     // --- Chatbot Q&A Knowledge Base ---
     [HttpGet("qa")]
+    [OutputCache(PolicyName = "PublicContent")]
     public async Task<IActionResult> GetQaList()
     {
-        var list = await _context.ChatbotQas.OrderByDescending(q => q.CreatedAt).ToListAsync();
+        var list = await _context.ChatbotQas.AsNoTracking().OrderByDescending(q => q.CreatedAt).ToListAsync();
         return Ok(list);
     }
 
     [HttpPost("qa")]
+    [AdminAuthorize]
     public async Task<IActionResult> CreateQa([FromBody] QaItemDto dto)
     {
         var item = new ChatbotQa
         {
-            QuestionKeywords = dto.QuestionKeywords,
-            AnswerText = dto.AnswerText,
+            QuestionKeywords = Truncate(dto.QuestionKeywords, 500, string.Empty),
+            AnswerText = Truncate(dto.AnswerText, 4000, string.Empty),
             CreatedAt = DateTime.UtcNow.ToString("o")
         };
         _context.ChatbotQas.Add(item);
         await _context.SaveChangesAsync();
+        await _cacheStore.EvictByTagAsync("public-content", default);
         return Ok(item);
     }
 
     [HttpPut("qa/{id}")]
+    [AdminAuthorize]
     public async Task<IActionResult> UpdateQa(string id, [FromBody] QaItemDto dto)
     {
         var item = await _context.ChatbotQas.FindAsync(id);
         if (item == null) return NotFound();
 
-        item.QuestionKeywords = dto.QuestionKeywords;
-        item.AnswerText = dto.AnswerText;
+        item.QuestionKeywords = Truncate(dto.QuestionKeywords, 500, string.Empty);
+        item.AnswerText = Truncate(dto.AnswerText, 4000, string.Empty);
         await _context.SaveChangesAsync();
+        await _cacheStore.EvictByTagAsync("public-content", default);
         return Ok(item);
     }
 
     [HttpDelete("qa/{id}")]
+    [AdminAuthorize]
     public async Task<IActionResult> DeleteQa(string id)
     {
         var item = await _context.ChatbotQas.FindAsync(id);
@@ -199,14 +255,16 @@ public class ChatController : ControllerBase
 
         _context.ChatbotQas.Remove(item);
         await _context.SaveChangesAsync();
+        await _cacheStore.EvictByTagAsync("public-content", default);
         return Ok(new { success = true });
     }
 
     // --- Chat Settings ---
     [HttpGet("settings")]
+    [OutputCache(PolicyName = "PublicContent")]
     public async Task<IActionResult> GetSettings()
     {
-        var record = await _context.WebsiteContents.FindAsync("system_chatSettings");
+        var record = await _context.WebsiteContents.AsNoTracking().FirstOrDefaultAsync(x => x.Key == "system_chatSettings");
         if (record == null)
         {
             return Ok(new { isLiveSupportActive = true });
@@ -215,6 +273,7 @@ public class ChatController : ControllerBase
     }
 
     [HttpPost("settings")]
+    [AdminAuthorize]
     public async Task<IActionResult> SaveSettings([FromBody] JsonElement body)
     {
         var record = await _context.WebsiteContents.FindAsync("system_chatSettings");
@@ -235,6 +294,14 @@ public class ChatController : ControllerBase
             record.UpdatedAt = DateTime.UtcNow;
         }
         await _context.SaveChangesAsync();
+        await _cacheStore.EvictByTagAsync("public-content", default);
         return Ok(new { success = true });
+    }
+
+    private static string Truncate(string? value, int maxLen, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return fallback;
+        var trimmed = value.Trim();
+        return trimmed.Length <= maxLen ? trimmed : trimmed.Substring(0, maxLen);
     }
 }

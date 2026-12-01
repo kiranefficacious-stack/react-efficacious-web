@@ -1,13 +1,23 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="scroll-smooth">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>e-Smart Queue — Smart Queue Management System</title>
+    <title>e-Smart Queue by Efficacious | Smart Queue &amp; Appointment OS</title>
+    <link rel="icon" type="image/png" href="https://res.cloudinary.com/davnxvrps/image/upload/v1776243556/light-icon_rmesur.png" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('theme');
+          if (saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body>
+  <body class="bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 antialiased transition-colors duration-300">
     <div id="root"></div>
     <script type="module" src="/products/emart-queue/src/main.tsx"></script>
   </body>
 </html>
-

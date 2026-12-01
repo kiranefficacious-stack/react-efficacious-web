@@ -22,14 +22,30 @@ if (file_exists(__DIR__ . '/PHPMailer/PHPMailer.php')) {
 // Disable error display in production output to ensure pure JSON response
 error_reporting(0);
 ini_set('display_errors', '0');
-@ini_set('memory_limit', '256M');
-@ini_set('post_max_size', '30M');
-@ini_set('upload_max_filesize', '30M');
+@ini_set('memory_limit', '128M');
+@ini_set('post_max_size', '15M');
+@ini_set('upload_max_filesize', '15M');
 
-// Set CORS and JSON response headers
-header("Access-Control-Allow-Origin: *");
+// Restrictive Origin-aware CORS + Security Headers
+$origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+$allowedHost = false;
+if ($origin) {
+    $parsedOrigin = parse_url($origin);
+    $oHost = strtolower($parsedOrigin['host'] ?? '');
+    if ($oHost === 'efficacious.co.in' || substr($oHost, -17) === '.efficacious.co.in' || $oHost === 'localhost' || $oHost === '127.0.0.1') {
+        $allowedHost = true;
+    }
+}
+if ($allowedHost) {
+    header("Access-Control-Allow-Origin: " . $origin);
+    header("Vary: Origin");
+} else {
+    header("Access-Control-Allow-Origin: https://efficacious.co.in");
+}
 header("Access-Control-Allow-Methods: POST, OPTIONS");
 header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With");
+header("X-Content-Type-Options: nosniff");
+header("X-Frame-Options: DENY");
 header("Content-Type: application/json; charset=UTF-8");
 
 // Handle preflight OPTIONS request
@@ -56,6 +72,33 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     echo json_encode(["success" => false, "error" => "Method Not Allowed. Use POST."]);
     exit;
 }
+
+// IP-based Rate Limiting (Max 5 submissions per 5 minutes per IP)
+$clientIp = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? ($_SERVER['HTTP_X_REAL_IP'] ?? ($_SERVER['REMOTE_ADDR'] ?? 'unknown'));
+$clientIp = trim(explode(',', $clientIp)[0]);
+$rateFile = sys_get_temp_dir() . '/eff_mail_rl_' . md5($clientIp) . '.json';
+$nowTs = time();
+$rlWindow = 300; // 5 minutes
+$rlMax = 5;
+$rlTimestamps = [];
+if (file_exists($rateFile)) {
+    $rlData = @json_decode(@file_get_contents($rateFile), true);
+    if (is_array($rlData)) {
+        foreach ($rlData as $ts) {
+            if (($nowTs - (int)$ts) < $rlWindow) {
+                $rlTimestamps[] = (int)$ts;
+            }
+        }
+    }
+}
+if (count($rlTimestamps) >= $rlMax) {
+    http_response_code(429);
+    header("Retry-After: 300");
+    echo json_encode(["success" => false, "error" => "Too many submissions from your IP. Please wait 5 minutes before trying again."]);
+    exit;
+}
+$rlTimestamps[] = $nowTs;
+@file_put_contents($rateFile, json_encode($rlTimestamps), LOCK_EX);
 
 // Load external mail configuration if present (checks current folder or root public_html)
 $configFile = __DIR__ . '/mail_config.php';
@@ -99,36 +142,42 @@ $encryptedPass = $config['smtp_pass'] ?? ($config['password'] ?? ($config['encry
 $smtpPass = decryptEmailPass($encryptedPass, $secretKey);
 $recipient = $config['recipient'] ?? "info@efficacious.co.in";
 
+// Strip CRLF to prevent SMTP header injection
+function cleanHeaderVal($val, $maxLen = 200) {
+    $cleaned = str_replace(["\r", "\n", "\0"], ' ', trim((string)$val));
+    return strlen($cleaned) > $maxLen ? substr($cleaned, 0, $maxLen) : $cleaned;
+}
+
 // Extract payload fields
 $type = $body['type'] ?? 'contact';
 $product = $body['product'] ?? null;
 $name = $body['name'] ?? null;
 $firstName = $body['firstName'] ?? null;
 $lastName = $body['lastName'] ?? null;
-$email = trim($body['email'] ?? '');
-$mobile = trim($body['mobile'] ?? ($body['phone'] ?? ''));
-$address = trim($body['address'] ?? ($body['city'] ?? ''));
-$schoolName = trim($body['schoolName'] ?? '');
-$restaurant = trim($body['restaurant'] ?? '');
-$company = trim($body['company'] ?? '');
-$outlets = trim($body['outlets'] ?? '');
-$studentCount = trim($body['studentCount'] ?? '');
-$time = trim($body['time'] ?? '');
-$details = trim($body['details'] ?? '');
-$subject = trim($body['subject'] ?? '');
-$position = trim($body['position'] ?? '');
-$message = trim($body['message'] ?? '');
-$resumeName = trim($body['resumeName'] ?? '');
-$resumeSize = trim($body['resumeSize'] ?? '');
+$email = cleanHeaderVal($body['email'] ?? '', 200);
+$mobile = cleanHeaderVal($body['mobile'] ?? ($body['phone'] ?? ''), 40);
+$address = cleanHeaderVal($body['address'] ?? ($body['city'] ?? ''), 250);
+$schoolName = cleanHeaderVal($body['schoolName'] ?? '', 150);
+$restaurant = cleanHeaderVal($body['restaurant'] ?? '', 150);
+$company = cleanHeaderVal($body['company'] ?? '', 150);
+$outlets = cleanHeaderVal($body['outlets'] ?? '', 50);
+$studentCount = cleanHeaderVal($body['studentCount'] ?? '', 50);
+$time = cleanHeaderVal($body['time'] ?? '', 80);
+$details = cleanHeaderVal($body['details'] ?? '', 250);
+$subject = cleanHeaderVal($body['subject'] ?? '', 150);
+$position = cleanHeaderVal($body['position'] ?? '', 120);
+$message = substr(trim((string)($body['message'] ?? '')), 0, 10000);
+$resumeName = basename(cleanHeaderVal($body['resumeName'] ?? '', 180));
+$resumeSize = cleanHeaderVal($body['resumeSize'] ?? '', 40);
 $resumeDataUrl = $body['resumeDataUrl'] ?? '';
 
-$fullName = trim($name ?: ($firstName && $lastName ? "$firstName $lastName" : ($firstName ?: ($lastName ?: 'Prospective Client'))));
-$orgName = trim($schoolName ?: ($restaurant ?: $company));
-$location = trim($address);
+$fullName = cleanHeaderVal($name ?: ($firstName && $lastName ? "$firstName $lastName" : ($firstName ?: ($lastName ?: 'Prospective Client'))), 150);
+$orgName = cleanHeaderVal($schoolName ?: ($restaurant ?: $company), 150);
+$location = cleanHeaderVal($address, 250);
 
-if (empty($fullName) || empty($email)) {
+if (empty($fullName) || empty($email) || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
     http_response_code(400);
-    echo json_encode(["success" => false, "error" => "Name and Email are required."]);
+    echo json_encode(["success" => false, "error" => "A valid Name and Email are required."]);
     exit;
 }
 
@@ -253,23 +302,30 @@ if ($isCareer) {
 </div>';
 }
 
-// Check for base64 file attachment (Resume / CV)
+// Check for base64 file attachment (Resume / CV) with strict extension & size enforcement
 $attachmentContent = null;
 $attachmentFilename = null;
 $attachmentType = "application/octet-stream";
+$allowedExts = ['pdf', 'doc', 'docx', 'txt', 'rtf', 'png', 'jpg', 'jpeg'];
 
 if ($resumeDataUrl && $resumeName) {
-    $commaPos = strpos($resumeDataUrl, ',');
-    if ($commaPos !== false) {
-        $header = substr($resumeDataUrl, 0, $commaPos);
-        $base64Data = substr($resumeDataUrl, $commaPos + 1);
-        if (preg_match('/^data:([^;]+);base64/', $header, $matches)) {
-            $attachmentType = $matches[1];
-        } else {
-            $attachmentType = "application/octet-stream";
+    $ext = strtolower(pathinfo($resumeName, PATHINFO_EXTENSION));
+    if (in_array($ext, $allowedExts, true)) {
+        $commaPos = strpos($resumeDataUrl, ',');
+        if ($commaPos !== false) {
+            $header = substr($resumeDataUrl, 0, $commaPos);
+            $base64Data = substr($resumeDataUrl, $commaPos + 1);
+            if (preg_match('/^data:([a-zA-Z0-9.+_-]+\/[a-zA-Z0-9.+_-]+);base64/', $header, $matches)) {
+                $attachmentType = $matches[1];
+            } else {
+                $attachmentType = "application/octet-stream";
+            }
+            $decoded = base64_decode($base64Data, true);
+            if ($decoded !== false && strlen($decoded) <= 10 * 1024 * 1024) {
+                $attachmentContent = $decoded;
+                $attachmentFilename = preg_replace('/[^a-zA-Z0-9._-]/', '_', $resumeName);
+            }
         }
-        $attachmentContent = base64_decode($base64Data);
-        $attachmentFilename = $resumeName;
     }
 }
 

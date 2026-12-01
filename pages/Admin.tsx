@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   Settings, Newspaper, Phone, Layout, Image, Briefcase, 
-  Users, Info, Box, LogOut, LayoutDashboard, MessageSquare, Shield
+  Users, Info, Box, LogOut, LayoutDashboard, MessageSquare, Shield, Inbox
 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
@@ -21,6 +21,7 @@ import ProductManager from '../components/admin/ProductManager';
 import AboutManager from '../components/admin/AboutManager';
 import TeamManager from '../components/admin/TeamManager';
 import ChatManager from '../components/admin/ChatManager';
+import SubmissionsManager from '../components/admin/SubmissionsManager';
 
 const Admin: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -35,6 +36,8 @@ const Admin: React.FC = () => {
 
   const tabs = [
     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={18} /> },
+    { id: 'submissions', label: 'Inquiries & Leads', icon: <Inbox size={18} /> },
+    { id: 'chat', label: 'Chat & Support', icon: <MessageSquare size={18} /> },
     { id: 'news', label: 'News & Events', icon: <Newspaper size={18} /> },
     { id: 'gallery', label: 'Gallery', icon: <Image size={18} /> },
     { id: 'services', label: 'Services', icon: <Layout size={18} /> },
@@ -44,7 +47,6 @@ const Admin: React.FC = () => {
     { id: 'partners', label: 'Partners', icon: <Users size={18} /> },
     { id: 'products', label: 'Products', icon: <Box size={18} /> },
     { id: 'contact', label: 'Contact', icon: <Phone size={18} /> },
-    { id: 'chat', label: 'Chat & Support', icon: <MessageSquare size={18} /> },
     { id: 'about', label: 'About', icon: <Info size={18} /> },
     { id: 'team', label: 'Team', icon: <Users size={18} /> },
   ];
@@ -114,6 +116,7 @@ const Admin: React.FC = () => {
               transition={{ duration: 0.2 }}
             >
               {activeTab === 'dashboard' && <DashboardManager />}
+              {activeTab === 'submissions' && <SubmissionsManager />}
               {activeTab === 'news' && <NewsManager />}
               {activeTab === 'gallery' && <GalleryManager />}
               {activeTab === 'services' && <ServicesManager />}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Navbar } from './components/Navbar';
 import { Hero } from './components/Hero';
 import { AppPreview } from './components/AppPreview';
@@ -16,6 +16,33 @@ import { TermsContent } from './components/TermsContent';
 import { DeveloperModalContent, type DevModalType } from './components/DeveloperModalContent';
 
 export default function App() {
+  const [isDark, setIsDark] = useState(() => {
+    try {
+      const saved = localStorage.getItem('theme');
+      if (saved === 'dark') return true;
+      if (saved === 'light') return false;
+      return window.matchMedia('(prefers-color-scheme: dark)').matches;
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      if (isDark) {
+        document.documentElement.classList.add('dark');
+        localStorage.setItem('theme', 'dark');
+      } else {
+        document.documentElement.classList.remove('dark');
+        localStorage.setItem('theme', 'light');
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [isDark]);
+
+  const toggleTheme = () => setIsDark(prev => !prev);
+
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [termsOpen, setTermsOpen] = useState(false);
   const [devModal, setDevModal] = useState<{ open: boolean; title: string; type: DevModalType | null }>({
@@ -34,11 +61,11 @@ export default function App() {
 
   return (
     <>
-      <main className="min-h-screen">
-        <Navbar />
+      <main className="min-h-screen bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 transition-colors duration-300 overflow-x-hidden">
+        <Navbar isDark={isDark} toggleTheme={toggleTheme} />
         <Hero />
-        <AppPreview />
         <Workflow />
+        <AppPreview />
         <Services />
         <Features />
         <WhyUs />

@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -5,6 +7,7 @@ using Efficacious.Api.Models;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using MimeKit;
+using SmtpClient = MailKit.Net.Smtp.SmtpClient;
 
 namespace Efficacious.Api.Services;
 
@@ -19,11 +22,26 @@ public class EmailService
     private const string DefaultRecipient = "info@efficacious.co.in";
     private const string DefaultSmtpHost = "smtpout.secureserver.net";
 
+    private static readonly HashSet<string> AllowedAttachmentExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".pdf", ".doc", ".docx", ".txt", ".rtf", ".png", ".jpg", ".jpeg"
+    };
+    private const int MaxDecodedAttachmentBytes = 10 * 1024 * 1024; // 10 MB
+
     public EmailService(IConfiguration configuration, ILogger<EmailService> logger)
     {
         _configuration = configuration;
         _logger = logger;
     }
+
+    private static string CleanHeader(string? input, int maxLen = 200)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return string.Empty;
+        var cleaned = input.Replace("\r", " ").Replace("\n", " ").Replace("\0", "").Trim();
+        return cleaned.Length <= maxLen ? cleaned : cleaned.Substring(0, maxLen);
+    }
+
+    private static string HtmlSafe(string? input) => WebUtility.HtmlEncode(input ?? string.Empty);
 
     public static string DecryptPassword(string cipherText, string secret)
     {
@@ -55,29 +73,32 @@ public class EmailService
 
     public async Task<EmailResponse> SendEmailAsync(EmailRequest request)
     {
-        var fullName = (request.Name 
+        var fullName = CleanHeader(request.Name 
             ?? (!string.IsNullOrWhiteSpace(request.FirstName) && !string.IsNullOrWhiteSpace(request.LastName) 
                 ? $"{request.FirstName} {request.LastName}" 
                 : request.FirstName ?? request.LastName) 
-            ?? "Prospective Client").Trim();
+            ?? "Prospective Client", 150);
 
-        var email = (request.Email ?? string.Empty).Trim();
+        var email = CleanHeader(request.Email, 200);
         if (email.Equals("kiran.efficacious.co.in", StringComparison.OrdinalIgnoreCase))
         {
             email = "kiran@efficacious.co.in";
         }
-        var contactPhone = (request.Mobile ?? request.Phone ?? string.Empty).Trim();
-        var orgName = (request.SchoolName ?? request.Restaurant ?? request.Company ?? string.Empty).Trim();
-        var location = (request.City ?? request.Address ?? string.Empty).Trim();
 
-        if (string.IsNullOrWhiteSpace(fullName) || string.IsNullOrWhiteSpace(email))
+        if (string.IsNullOrWhiteSpace(fullName) || string.IsNullOrWhiteSpace(email) || !MailAddress.TryCreate(email, out _))
         {
             return new EmailResponse
             {
                 Success = false,
-                Error = "Name and Email are required."
+                Error = "Valid Name and Email are required."
             };
         }
+
+        var contactPhone = CleanHeader(request.Mobile ?? request.Phone, 40);
+        var orgName = CleanHeader(request.SchoolName ?? request.Restaurant ?? request.Company, 150);
+        var location = CleanHeader(request.City ?? request.Address, 250);
+        var safeMessage = (request.Message ?? string.Empty).Trim();
+        if (safeMessage.Length > 10000) safeMessage = safeMessage.Substring(0, 10000);
 
         var isCareer = string.Equals(request.Type, "career", StringComparison.OrdinalIgnoreCase);
         var isProduct = !string.IsNullOrWhiteSpace(request.Product) 
@@ -89,19 +110,21 @@ public class EmailService
 
         if (isCareer)
         {
-            var pos = string.IsNullOrWhiteSpace(request.Position) ? "Open Role" : request.Position;
-            var cvTag = !string.IsNullOrWhiteSpace(request.ResumeName) ? " [CV Attached]" : string.Empty;
-            emailSubject = $"{fullName} <{email}> - Application: {pos}{cvTag}";
+            var pos = string.IsNullOrWhiteSpace(request.Position) ? "Open Role" : CleanHeader(request.Position, 120);
+            var safeResumeName = Path.GetFileName(CleanHeader(request.ResumeName, 180));
+            var safeResumeSize = CleanHeader(request.ResumeSize, 40);
+            var cvTag = !string.IsNullOrWhiteSpace(safeResumeName) ? " [CV Attached]" : string.Empty;
+            emailSubject = CleanHeader($"{fullName} <{email}> - Application: {pos}{cvTag}", 240);
 
             emailText = $"New Job Application Received:\n" +
                         $"--------------------------------------------------\n" +
-                        $"Candidate Name:   ${fullName}\n" +
-                        $"Email Address:    ${email}\n" +
+                        $"Candidate Name:   {fullName}\n" +
+                        $"Email Address:    {email}\n" +
                         $"Mobile Number:    {(string.IsNullOrWhiteSpace(contactPhone) ? "N/A" : contactPhone)}\n" +
                         $"Location / City:  {(string.IsNullOrWhiteSpace(location) ? "N/A" : location)}\n" +
                         $"Applied Position: {pos}\n" +
-                        $"Resume:           {(!string.IsNullOrWhiteSpace(request.ResumeName) ? request.ResumeName : "None")}\n\n" +
-                        $"Cover Letter / Notes:\n{(string.IsNullOrWhiteSpace(request.Message) ? "No notes provided" : request.Message)}\n" +
+                        $"Resume:           {(!string.IsNullOrWhiteSpace(safeResumeName) ? safeResumeName : "None")}\n\n" +
+                        $"Cover Letter / Notes:\n{(string.IsNullOrWhiteSpace(safeMessage) ? "No notes provided" : safeMessage)}\n" +
                         $"--------------------------------------------------\n" +
                         $"To: info@efficacious.co.in\nFrom: info@efficacious.co.in";
 
@@ -111,16 +134,16 @@ public class EmailService
     <p style=""color: #64748b; font-size: 13px; margin: 4px 0 0 0;"">Received at: info@efficacious.co.in</p>
   </div>
   <table style=""width: 100%; border-collapse: collapse; font-size: 14px;"">
-    <tr><td style=""padding: 8px 0; color: #64748b; width: 140px; font-weight: 600;"">Candidate:</td><td style=""padding: 8px 0; color: #0f172a; font-weight: bold;"">{fullName}</td></tr>
-    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Email:</td><td style=""padding: 8px 0; color: #0284c7;""><a href=""mailto:{email}"" style=""color: #0284c7; text-decoration: none;"">{email}</a></td></tr>
-    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Phone:</td><td style=""padding: 8px 0; color: #0f172a;"">{(string.IsNullOrWhiteSpace(contactPhone) ? "Not provided" : contactPhone)}</td></tr>
-    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Location:</td><td style=""padding: 8px 0; color: #0f172a;"">{(string.IsNullOrWhiteSpace(location) ? "Not specified" : location)}</td></tr>
-    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Position:</td><td style=""padding: 8px 0; color: #d97706; font-weight: bold;"">{pos}</td></tr>
-    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Resume:</td><td style=""padding: 8px 0; color: #0f172a;"">{(!string.IsNullOrWhiteSpace(request.ResumeName) ? $"<strong>{request.ResumeName}</strong> ({request.ResumeSize ?? ""})" : "No file attached")}</td></tr>
+    <tr><td style=""padding: 8px 0; color: #64748b; width: 140px; font-weight: 600;"">Candidate:</td><td style=""padding: 8px 0; color: #0f172a; font-weight: bold;"">{HtmlSafe(fullName)}</td></tr>
+    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Email:</td><td style=""padding: 8px 0; color: #0284c7;""><a href=""mailto:{HtmlSafe(email)}"" style=""color: #0284c7; text-decoration: none;"">{HtmlSafe(email)}</a></td></tr>
+    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Phone:</td><td style=""padding: 8px 0; color: #0f172a;"">{(string.IsNullOrWhiteSpace(contactPhone) ? "Not provided" : HtmlSafe(contactPhone))}</td></tr>
+    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Location:</td><td style=""padding: 8px 0; color: #0f172a;"">{(string.IsNullOrWhiteSpace(location) ? "Not specified" : HtmlSafe(location))}</td></tr>
+    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Position:</td><td style=""padding: 8px 0; color: #d97706; font-weight: bold;"">{HtmlSafe(pos)}</td></tr>
+    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Resume:</td><td style=""padding: 8px 0; color: #0f172a;"">{(!string.IsNullOrWhiteSpace(safeResumeName) ? $"<strong>{HtmlSafe(safeResumeName)}</strong> ({HtmlSafe(safeResumeSize)})" : "No file attached")}</td></tr>
   </table>
   <hr style=""border: 0; border-top: 1px solid #e2e8f0; margin: 16px 0;"" />
   <h4 style=""margin: 0 0 8px 0; color: #0f172a; font-size: 14px;"">Cover Letter / Notes:</h4>
-  <div style=""background: #f8fafc; padding: 14px; border-radius: 8px; color: #334155; line-height: 1.6; border: 1px solid #e2e8f0; white-space: pre-wrap; font-size: 14px;"">{(string.IsNullOrWhiteSpace(request.Message) ? "No notes provided" : request.Message)}</div>
+  <div style=""background: #f8fafc; padding: 14px; border-radius: 8px; color: #334155; line-height: 1.6; border: 1px solid #e2e8f0; white-space: pre-wrap; font-size: 14px;"">{(string.IsNullOrWhiteSpace(safeMessage) ? "No notes provided" : HtmlSafe(safeMessage))}</div>
   <div style=""margin-top: 20px; font-size: 12px; color: #94a3b8; text-align: center;"">
     Sent from Efficacious Careers Application Form to info@efficacious.co.in via Efficacious.Api (.NET)
   </div>
@@ -128,10 +151,10 @@ public class EmailService
         }
         else if (isProduct)
         {
-            var prodName = !string.IsNullOrWhiteSpace(request.Product) ? request.Product : "Product";
-            var subj = !string.IsNullOrWhiteSpace(request.Subject) ? request.Subject : "Demo / Inquiry";
+            var prodName = !string.IsNullOrWhiteSpace(request.Product) ? CleanHeader(request.Product, 120) : "Product";
+            var subj = !string.IsNullOrWhiteSpace(request.Subject) ? CleanHeader(request.Subject, 150) : "Demo / Inquiry";
             var orgPrefix = !string.IsNullOrWhiteSpace(orgName) ? $"{orgName} - " : string.Empty;
-            emailSubject = $"{fullName} <{email}> - [{prodName}] {orgPrefix}{subj}";
+            emailSubject = CleanHeader($"{fullName} <{email}> - [{prodName}] {orgPrefix}{subj}", 240);
 
             emailText = $"New {prodName} Inquiry Received:\n" +
                         $"--------------------------------------------------\n" +
@@ -141,26 +164,26 @@ public class EmailService
                         $"Phone Number:     {(string.IsNullOrWhiteSpace(contactPhone) ? "N/A" : contactPhone)}\n" +
                         $"Organization:     {(string.IsNullOrWhiteSpace(orgName) ? "N/A" : orgName)}\n" +
                         $"City/Location:    {(string.IsNullOrWhiteSpace(location) ? "N/A" : location)}\n" +
-                        $"Message / Notes:\n{(string.IsNullOrWhiteSpace(request.Message) ? "No message provided" : request.Message)}\n" +
+                        $"Message / Notes:\n{(string.IsNullOrWhiteSpace(safeMessage) ? "No message provided" : safeMessage)}\n" +
                         $"--------------------------------------------------\n" +
                         $"To: info@efficacious.co.in\nFrom: info@efficacious.co.in";
 
             emailHtml = $@"<div style=""font-family: Arial, sans-serif; max-width: 620px; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;"">
   <div style=""border-bottom: 2px solid #E48100; padding-bottom: 12px; margin-bottom: 16px;"">
-    <div style=""display: inline-block; padding: 3px 10px; border-radius: 20px; background: #fff7ed; color: #c2410c; font-size: 12px; font-weight: bold; margin-bottom: 6px;"">{prodName}</div>
+    <div style=""display: inline-block; padding: 3px 10px; border-radius: 20px; background: #fff7ed; color: #c2410c; font-size: 12px; font-weight: bold; margin-bottom: 6px;"">{HtmlSafe(prodName)}</div>
     <h2 style=""color: #0f172a; margin: 0; font-size: 20px;"">New Product Inquiry / Demo Request</h2>
     <p style=""color: #64748b; font-size: 13px; margin: 4px 0 0 0;"">Received at: info@efficacious.co.in</p>
   </div>
   <table style=""width: 100%; border-collapse: collapse; font-size: 14px;"">
-    <tr><td style=""padding: 8px 0; color: #64748b; width: 140px; font-weight: 600;"">Contact Person:</td><td style=""padding: 8px 0; color: #0f172a; font-weight: bold;"">{fullName}</td></tr>
-    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Email:</td><td style=""padding: 8px 0; color: #0284c7;""><a href=""mailto:{email}"" style=""color: #0284c7; text-decoration: none;"">{email}</a></td></tr>
-    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Phone:</td><td style=""padding: 8px 0; color: #0f172a;"">{(string.IsNullOrWhiteSpace(contactPhone) ? "Not provided" : contactPhone)}</td></tr>
-    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Organization:</td><td style=""padding: 8px 0; color: #0f172a;"">{(string.IsNullOrWhiteSpace(orgName) ? "Not specified" : orgName)}</td></tr>
-    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Location:</td><td style=""padding: 8px 0; color: #0f172a;"">{(string.IsNullOrWhiteSpace(location) ? "Not specified" : location)}</td></tr>
+    <tr><td style=""padding: 8px 0; color: #64748b; width: 140px; font-weight: 600;"">Contact Person:</td><td style=""padding: 8px 0; color: #0f172a; font-weight: bold;"">{HtmlSafe(fullName)}</td></tr>
+    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Email:</td><td style=""padding: 8px 0; color: #0284c7;""><a href=""mailto:{HtmlSafe(email)}"" style=""color: #0284c7; text-decoration: none;"">{HtmlSafe(email)}</a></td></tr>
+    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Phone:</td><td style=""padding: 8px 0; color: #0f172a;"">{(string.IsNullOrWhiteSpace(contactPhone) ? "Not provided" : HtmlSafe(contactPhone))}</td></tr>
+    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Organization:</td><td style=""padding: 8px 0; color: #0f172a;"">{(string.IsNullOrWhiteSpace(orgName) ? "Not specified" : HtmlSafe(orgName))}</td></tr>
+    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Location:</td><td style=""padding: 8px 0; color: #0f172a;"">{(string.IsNullOrWhiteSpace(location) ? "Not specified" : HtmlSafe(location))}</td></tr>
   </table>
   <hr style=""border: 0; border-top: 1px solid #e2e8f0; margin: 16px 0;"" />
   <h4 style=""margin: 0 0 8px 0; color: #0f172a; font-size: 14px;"">Notes / Requirements:</h4>
-  <div style=""background: #f8fafc; padding: 14px; border-radius: 8px; color: #334155; line-height: 1.6; border: 1px solid #e2e8f0; white-space: pre-wrap; font-size: 14px;"">{(string.IsNullOrWhiteSpace(request.Message) ? "No message provided" : request.Message)}</div>
+  <div style=""background: #f8fafc; padding: 14px; border-radius: 8px; color: #334155; line-height: 1.6; border: 1px solid #e2e8f0; white-space: pre-wrap; font-size: 14px;"">{(string.IsNullOrWhiteSpace(safeMessage) ? "No message provided" : HtmlSafe(safeMessage))}</div>
   <div style=""margin-top: 20px; font-size: 12px; color: #94a3b8; text-align: center;"">
     Sent from Efficacious Website Product Demo Request to info@efficacious.co.in via Efficacious.Api (.NET)
   </div>
@@ -168,8 +191,8 @@ public class EmailService
         }
         else
         {
-            var subj = !string.IsNullOrWhiteSpace(request.Subject) ? request.Subject : "General Inquiry";
-            emailSubject = $"{fullName} <{email}> - Website Contact: {subj}";
+            var subj = !string.IsNullOrWhiteSpace(request.Subject) ? CleanHeader(request.Subject, 150) : "General Inquiry";
+            emailSubject = CleanHeader($"{fullName} <{email}> - Website Contact: {subj}", 240);
 
             emailText = $"New Website Contact Form Submission:\n" +
                         $"--------------------------------------------------\n" +
@@ -178,7 +201,7 @@ public class EmailService
                         $"Mobile Number: {(string.IsNullOrWhiteSpace(contactPhone) ? "N/A" : contactPhone)}\n" +
                         $"Location/City: {(string.IsNullOrWhiteSpace(location) ? "N/A" : location)}\n" +
                         $"Subject:       {subj}\n\n" +
-                        $"Message:\n{(string.IsNullOrWhiteSpace(request.Message) ? "No message provided" : request.Message)}\n" +
+                        $"Message:\n{(string.IsNullOrWhiteSpace(safeMessage) ? "No message provided" : safeMessage)}\n" +
                         $"--------------------------------------------------\n" +
                         $"To: info@efficacious.co.in\nFrom: info@efficacious.co.in";
 
@@ -188,15 +211,15 @@ public class EmailService
     <p style=""color: #64748b; font-size: 13px; margin: 4px 0 0 0;"">Received at: info@efficacious.co.in</p>
   </div>
   <table style=""width: 100%; border-collapse: collapse; font-size: 14px;"">
-    <tr><td style=""padding: 8px 0; color: #64748b; width: 140px; font-weight: 600;"">Name:</td><td style=""padding: 8px 0; color: #0f172a; font-weight: bold;"">{fullName}</td></tr>
-    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Email:</td><td style=""padding: 8px 0; color: #0284c7;""><a href=""mailto:{email}"" style=""color: #0284c7; text-decoration: none;"">{email}</a></td></tr>
-    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Phone:</td><td style=""padding: 8px 0; color: #0f172a;"">{(string.IsNullOrWhiteSpace(contactPhone) ? "Not provided" : contactPhone)}</td></tr>
-    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Location:</td><td style=""padding: 8px 0; color: #0f172a;"">{(string.IsNullOrWhiteSpace(location) ? "Not specified" : location)}</td></tr>
-    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Subject:</td><td style=""padding: 8px 0; color: #0f172a;"">{subj}</td></tr>
+    <tr><td style=""padding: 8px 0; color: #64748b; width: 140px; font-weight: 600;"">Name:</td><td style=""padding: 8px 0; color: #0f172a; font-weight: bold;"">{HtmlSafe(fullName)}</td></tr>
+    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Email:</td><td style=""padding: 8px 0; color: #0284c7;""><a href=""mailto:{HtmlSafe(email)}"" style=""color: #0284c7; text-decoration: none;"">{HtmlSafe(email)}</a></td></tr>
+    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Phone:</td><td style=""padding: 8px 0; color: #0f172a;"">{(string.IsNullOrWhiteSpace(contactPhone) ? "Not provided" : HtmlSafe(contactPhone))}</td></tr>
+    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Location:</td><td style=""padding: 8px 0; color: #0f172a;"">{(string.IsNullOrWhiteSpace(location) ? "Not specified" : HtmlSafe(location))}</td></tr>
+    <tr><td style=""padding: 8px 0; color: #64748b; font-weight: 600;"">Subject:</td><td style=""padding: 8px 0; color: #0f172a;"">{HtmlSafe(subj)}</td></tr>
   </table>
   <hr style=""border: 0; border-top: 1px solid #e2e8f0; margin: 16px 0;"" />
   <h4 style=""margin: 0 0 8px 0; color: #0f172a; font-size: 14px;"">Message Content:</h4>
-  <div style=""background: #f8fafc; padding: 14px; border-radius: 8px; color: #334155; line-height: 1.6; border: 1px solid #e2e8f0; white-space: pre-wrap; font-size: 14px;"">{(string.IsNullOrWhiteSpace(request.Message) ? "No message provided" : request.Message)}</div>
+  <div style=""background: #f8fafc; padding: 14px; border-radius: 8px; color: #334155; line-height: 1.6; border: 1px solid #e2e8f0; white-space: pre-wrap; font-size: 14px;"">{(string.IsNullOrWhiteSpace(safeMessage) ? "No message provided" : HtmlSafe(safeMessage))}</div>
 </div>";
         }
 
@@ -225,18 +248,34 @@ public class EmailService
         {
             try
             {
-                var commaIdx = request.ResumeDataUrl.IndexOf(',');
-                if (commaIdx > 0)
+                var safeFileName = Path.GetFileName(CleanHeader(request.ResumeName, 180));
+                var ext = Path.GetExtension(safeFileName);
+                if (string.IsNullOrWhiteSpace(ext) || !AllowedAttachmentExtensions.Contains(ext))
                 {
-                    var meta = request.ResumeDataUrl.Substring(0, commaIdx);
-                    var base64Data = request.ResumeDataUrl.Substring(commaIdx + 1);
-                    var mimeMatch = Regex.Match(meta, @"^data:(?<type>[^;]+);base64");
-                    var mimeType = mimeMatch.Success ? mimeMatch.Groups["type"].Value : "application/octet-stream";
-                    var fileBytes = Convert.FromBase64String(base64Data);
+                    _logger.LogWarning("Rejected unsafe attachment extension: {FileName}", safeFileName);
+                }
+                else
+                {
+                    var commaIdx = request.ResumeDataUrl.IndexOf(',');
+                    if (commaIdx > 0)
+                    {
+                        var meta = request.ResumeDataUrl.Substring(0, commaIdx);
+                        var base64Data = request.ResumeDataUrl.Substring(commaIdx + 1);
+                        var mimeMatch = Regex.Match(meta, @"^data:(?<type>[^;]+);base64");
+                        var mimeType = mimeMatch.Success ? mimeMatch.Groups["type"].Value : "application/octet-stream";
+                        var fileBytes = Convert.FromBase64String(base64Data);
 
-                    var contentType = ContentType.Parse(mimeType);
-                    bodyBuilder.Attachments.Add(request.ResumeName, fileBytes, contentType);
-                    _logger.LogInformation("Successfully attached resume {FileName} ({Bytes} bytes)", request.ResumeName, fileBytes.Length);
+                        if (fileBytes.Length > MaxDecodedAttachmentBytes)
+                        {
+                            _logger.LogWarning("Rejected oversized attachment ({Bytes} bytes)", fileBytes.Length);
+                        }
+                        else
+                        {
+                            var contentType = ContentType.Parse(mimeType);
+                            bodyBuilder.Attachments.Add(safeFileName, fileBytes, contentType);
+                            _logger.LogInformation("Successfully attached resume {FileName} ({Bytes} bytes)", safeFileName, fileBytes.Length);
+                        }
+                    }
                 }
             }
             catch (Exception ex)
@@ -265,7 +304,7 @@ public class EmailService
             return new EmailResponse
             {
                 Success = true,
-                Message = $"Email delivered successfully via GoDaddy SSL SMTP to {recipient}."
+                Message = $"Email delivered successfully to {recipient}."
             };
         }
         catch (Exception exSsl)
@@ -285,7 +324,7 @@ public class EmailService
                 return new EmailResponse
                 {
                     Success = true,
-                    Message = $"Email delivered successfully via GoDaddy TLS SMTP to {recipient}."
+                    Message = $"Email delivered successfully to {recipient}."
                 };
             }
             catch (Exception exTls)
@@ -294,7 +333,7 @@ public class EmailService
                 return new EmailResponse
                 {
                     Success = false,
-                    Error = $"SMTP Delivery failed: {exTls.Message}"
+                    Error = "Unable to deliver email at the moment. Please try again later or email info@efficacious.co.in."
                 };
             }
         }
@@ -309,8 +348,12 @@ public class EmailService
         {
             bool isCareer = (request.Type?.Equals("career", StringComparison.OrdinalIgnoreCase) ?? false) || !string.IsNullOrWhiteSpace(request.Position);
             bool isProduct = !string.IsNullOrWhiteSpace(request.Product) || (request.Type?.Equals("product_contact", StringComparison.OrdinalIgnoreCase) ?? false);
-            string prodName = request.Product ?? (request.Type?.Equals("product_contact", StringComparison.OrdinalIgnoreCase) ?? false ? "Smart ERP Solution" : "");
-            string orgName = request.SchoolName ?? request.Restaurant ?? request.Company ?? string.Empty;
+            string prodName = CleanHeader(request.Product ?? (request.Type?.Equals("product_contact", StringComparison.OrdinalIgnoreCase) ?? false ? "Smart ERP Solution" : ""), 120);
+            string orgName = CleanHeader(request.SchoolName ?? request.Restaurant ?? request.Company, 150);
+            string safePos = string.IsNullOrWhiteSpace(request.Position) ? "Open Role" : CleanHeader(request.Position, 120);
+            string safeResume = Path.GetFileName(CleanHeader(request.ResumeName, 180));
+            string safeSubject = CleanHeader(request.Subject, 150);
+            string safeTime = CleanHeader(request.Time, 80);
 
             string userSubject;
             string userHeading;
@@ -321,42 +364,42 @@ public class EmailService
 
             if (isCareer)
             {
-                userSubject = $"Application Received: {(string.IsNullOrWhiteSpace(request.Position) ? "Career Opportunity" : request.Position)} - Efficacious India";
+                userSubject = CleanHeader($"Application Received: {safePos} - Efficacious India", 200);
                 userHeading = "Job Application Received";
-                userGreetingText = $"Thank you for applying for the position of <strong>{(string.IsNullOrWhiteSpace(request.Position) ? "Open Role" : request.Position)}</strong> at Efficacious India Limited. We have received your application{(string.IsNullOrWhiteSpace(request.ResumeName) ? "" : $" and resume (<strong>{request.ResumeName}</strong>)")}.";
-                userWaitMessage = $"Our talent acquisition team is reviewing your profile and credentials. If your qualifications match our current openings, our HR team will contact you at <strong>{(string.IsNullOrWhiteSpace(contactPhone) ? "your contact number" : contactPhone)}</strong> to schedule an interview.";
+                userGreetingText = $"Thank you for applying for the position of <strong>{HtmlSafe(safePos)}</strong> at Efficacious India Limited. We have received your application{(string.IsNullOrWhiteSpace(safeResume) ? "" : $" and resume (<strong>{HtmlSafe(safeResume)}</strong>)")}.";
+                userWaitMessage = $"Our talent acquisition team is reviewing your profile and credentials. If your qualifications match our current openings, our HR team will contact you at <strong>{(string.IsNullOrWhiteSpace(contactPhone) ? "your contact number" : HtmlSafe(contactPhone))}</strong> to schedule an interview.";
                 userSummaryHtml = $@"
-                  <tr><td style=""padding: 6px 0; color: #64748b; width: 140px; font-weight: 600;"">Position Applied:</td><td style=""padding: 6px 0; color: #E48100; font-weight: bold;"">{(string.IsNullOrWhiteSpace(request.Position) ? "Open Role" : request.Position)}</td></tr>
-                  <tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Candidate:</td><td style=""padding: 6px 0; color: #0f172a;"">{fullName}</td></tr>
-                  <tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Email:</td><td style=""padding: 6px 0; color: #0f172a;"">{email}</td></tr>
-                  {(string.IsNullOrWhiteSpace(contactPhone) ? "" : $@"<tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Mobile:</td><td style=""padding: 6px 0; color: #0f172a;"">{contactPhone}</td></tr>")}
-                  {(string.IsNullOrWhiteSpace(request.ResumeName) ? "" : $@"<tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Resume:</td><td style=""padding: 6px 0; color: #0f172a;"">{request.ResumeName}</td></tr>")}";
-                userPlainText = $"Dear {fullName},\n\nThank you for applying for {(string.IsNullOrWhiteSpace(request.Position) ? "the open position" : request.Position)} at Efficacious India Limited. Our HR team is reviewing your profile and will contact you soon at {(string.IsNullOrWhiteSpace(contactPhone) ? email : contactPhone)}.\n\nWarm regards,\nEfficacious India Limited";
+                  <tr><td style=""padding: 6px 0; color: #64748b; width: 140px; font-weight: 600;"">Position Applied:</td><td style=""padding: 6px 0; color: #E48100; font-weight: bold;"">{HtmlSafe(safePos)}</td></tr>
+                  <tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Candidate:</td><td style=""padding: 6px 0; color: #0f172a;"">{HtmlSafe(fullName)}</td></tr>
+                  <tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Email:</td><td style=""padding: 6px 0; color: #0f172a;"">{HtmlSafe(email)}</td></tr>
+                  {(string.IsNullOrWhiteSpace(contactPhone) ? "" : $@"<tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Mobile:</td><td style=""padding: 6px 0; color: #0f172a;"">{HtmlSafe(contactPhone)}</td></tr>")}
+                  {(string.IsNullOrWhiteSpace(safeResume) ? "" : $@"<tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Resume:</td><td style=""padding: 6px 0; color: #0f172a;"">{HtmlSafe(safeResume)}</td></tr>")}";
+                userPlainText = $"Dear {fullName},\n\nThank you for applying for {safePos} at Efficacious India Limited. Our HR team is reviewing your profile and will contact you soon at {(string.IsNullOrWhiteSpace(contactPhone) ? email : contactPhone)}.\n\nWarm regards,\nEfficacious India Limited";
             }
             else if (isProduct)
             {
-                userSubject = $"We've Received Your Demo Request for {prodName} - Efficacious India";
+                userSubject = CleanHeader($"We've Received Your Demo Request for {prodName} - Efficacious India", 200);
                 userHeading = "Demo Request Received";
-                userGreetingText = $"Thank you for your interest in <strong>{prodName}</strong>. We have received your request{(string.IsNullOrWhiteSpace(orgName) ? "" : $" for <strong>{orgName}</strong>")}.";
-                userWaitMessage = $"Our product specialist will reach out to you at <strong>{(string.IsNullOrWhiteSpace(contactPhone) ? "your contact number" : contactPhone)}</strong>{(string.IsNullOrWhiteSpace(request.Time) ? " within 2 business hours" : $" during your preferred time ({request.Time})")} to schedule your personalized live walkthrough.";
+                userGreetingText = $"Thank you for your interest in <strong>{HtmlSafe(prodName)}</strong>. We have received your request{(string.IsNullOrWhiteSpace(orgName) ? "" : $" for <strong>{HtmlSafe(orgName)}</strong>")}.";
+                userWaitMessage = $"Our product specialist will reach out to you at <strong>{(string.IsNullOrWhiteSpace(contactPhone) ? "your contact number" : HtmlSafe(contactPhone))}</strong>{(string.IsNullOrWhiteSpace(safeTime) ? " within 2 business hours" : $" during your preferred time ({HtmlSafe(safeTime)})")} to schedule your personalized live walkthrough.";
                 userSummaryHtml = $@"
-                  <tr><td style=""padding: 6px 0; color: #64748b; width: 140px; font-weight: 600;"">Product:</td><td style=""padding: 6px 0; color: #E48100; font-weight: bold;"">{prodName}</td></tr>
-                  <tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Contact:</td><td style=""padding: 6px 0; color: #0f172a;"">{fullName}</td></tr>
-                  {(string.IsNullOrWhiteSpace(orgName) ? "" : $@"<tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Organization:</td><td style=""padding: 6px 0; color: #0f172a;"">{orgName}</td></tr>")}
-                  {(string.IsNullOrWhiteSpace(contactPhone) ? "" : $@"<tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Phone:</td><td style=""padding: 6px 0; color: #0f172a;"">{contactPhone}</td></tr>")}";
+                  <tr><td style=""padding: 6px 0; color: #64748b; width: 140px; font-weight: 600;"">Product:</td><td style=""padding: 6px 0; color: #E48100; font-weight: bold;"">{HtmlSafe(prodName)}</td></tr>
+                  <tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Contact:</td><td style=""padding: 6px 0; color: #0f172a;"">{HtmlSafe(fullName)}</td></tr>
+                  {(string.IsNullOrWhiteSpace(orgName) ? "" : $@"<tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Organization:</td><td style=""padding: 6px 0; color: #0f172a;"">{HtmlSafe(orgName)}</td></tr>")}
+                  {(string.IsNullOrWhiteSpace(contactPhone) ? "" : $@"<tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Phone:</td><td style=""padding: 6px 0; color: #0f172a;"">{HtmlSafe(contactPhone)}</td></tr>")}";
                 userPlainText = $"Dear {fullName},\n\nThank you for requesting a demo of {prodName}. Our team will contact you soon at {(string.IsNullOrWhiteSpace(contactPhone) ? email : contactPhone)} to schedule your demo.\n\nWarm regards,\nEfficacious India Limited";
             }
             else
             {
-                userSubject = $"We've Received Your Inquiry - Efficacious India Limited";
+                userSubject = "We've Received Your Inquiry - Efficacious India Limited";
                 userHeading = "Inquiry Received";
-                userGreetingText = $"Thank you for contacting Efficacious India Limited. We have received your message{(string.IsNullOrWhiteSpace(request.Subject) ? "" : $" regarding <strong>{request.Subject}</strong>")}.";
-                userWaitMessage = $"Our support and solutions team has received your inquiry. A representative will review your message and contact you at <strong>{(string.IsNullOrWhiteSpace(contactPhone) ? email : contactPhone)}</strong> shortly.";
+                userGreetingText = $"Thank you for contacting Efficacious India Limited. We have received your message{(string.IsNullOrWhiteSpace(safeSubject) ? "" : $" regarding <strong>{HtmlSafe(safeSubject)}</strong>")}.";
+                userWaitMessage = $"Our support and solutions team has received your inquiry. A representative will review your message and contact you at <strong>{(string.IsNullOrWhiteSpace(contactPhone) ? HtmlSafe(email) : HtmlSafe(contactPhone))}</strong> shortly.";
                 userSummaryHtml = $@"
-                  <tr><td style=""padding: 6px 0; color: #64748b; width: 140px; font-weight: 600;"">Name:</td><td style=""padding: 6px 0; color: #0f172a; font-weight: bold;"">{fullName}</td></tr>
-                  <tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Email:</td><td style=""padding: 6px 0; color: #0f172a;"">{email}</td></tr>
-                  {(string.IsNullOrWhiteSpace(contactPhone) ? "" : $@"<tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Phone:</td><td style=""padding: 6px 0; color: #0f172a;"">{contactPhone}</td></tr>")}
-                  {(string.IsNullOrWhiteSpace(request.Subject) ? "" : $@"<tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Subject:</td><td style=""padding: 6px 0; color: #0f172a;"">{request.Subject}</td></tr>")}";
+                  <tr><td style=""padding: 6px 0; color: #64748b; width: 140px; font-weight: 600;"">Name:</td><td style=""padding: 6px 0; color: #0f172a; font-weight: bold;"">{HtmlSafe(fullName)}</td></tr>
+                  <tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Email:</td><td style=""padding: 6px 0; color: #0f172a;"">{HtmlSafe(email)}</td></tr>
+                  {(string.IsNullOrWhiteSpace(contactPhone) ? "" : $@"<tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Phone:</td><td style=""padding: 6px 0; color: #0f172a;"">{HtmlSafe(contactPhone)}</td></tr>")}
+                  {(string.IsNullOrWhiteSpace(safeSubject) ? "" : $@"<tr><td style=""padding: 6px 0; color: #64748b; font-weight: 600;"">Subject:</td><td style=""padding: 6px 0; color: #0f172a;"">{HtmlSafe(safeSubject)}</td></tr>")}";
                 userPlainText = $"Dear {fullName},\n\nThank you for reaching out to Efficacious India Limited. We have received your inquiry and our team will contact you soon at {(string.IsNullOrWhiteSpace(contactPhone) ? email : contactPhone)}.\n\nWarm regards,\nEfficacious India Limited";
             }
 
@@ -372,10 +415,10 @@ public class EmailService
 
             var userHtml = $@"<div style=""font-family: Arial, sans-serif; max-width: 600px; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;"">
   <div style=""border-bottom: 2px solid #E48100; padding-bottom: 12px; margin-bottom: 16px;"">
-    <h2 style=""color: #0f172a; margin: 0; font-size: 20px;"">{userHeading}</h2>
+    <h2 style=""color: #0f172a; margin: 0; font-size: 20px;"">{HtmlSafe(userHeading)}</h2>
     <p style=""color: #64748b; font-size: 13px; margin: 4px 0 0 0;"">Efficacious India Limited</p>
   </div>
-  <p style=""font-size: 14px; color: #334155; line-height: 1.6;"">Dear <strong>{fullName}</strong>,</p>
+  <p style=""font-size: 14px; color: #334155; line-height: 1.6;"">Dear <strong>{HtmlSafe(fullName)}</strong>,</p>
   <p style=""font-size: 14px; color: #334155; line-height: 1.6;"">{userGreetingText}</p>
   <div style=""background: #fff7ed; border-left: 4px solid #E48100; padding: 14px; margin: 16px 0; border-radius: 4px;"">
     <p style=""margin: 0; font-size: 13px; color: #9a3412; font-weight: bold;"">Please wait, our team will contact you soon!</p>
@@ -406,4 +449,3 @@ public class EmailService
         }
     }
 }
-

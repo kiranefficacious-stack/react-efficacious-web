@@ -14,12 +14,11 @@ const PROCESS_STEPS = [
   {
     step: '01',
     badge: 'Ideation & Discovery',
-    title: 'From Your Thoughts to Note',
+    title: 'From Concept to Technical Blueprint',
     subtitle: 'You bring the raw thoughts, napkin sketches, or rough notes. We turn them into an actionable technical blueprint.',
     icon: Lightbulb,
     color: 'from-amber-500 to-orange-600',
-    lightBg: 'bg-amber-50 dark:bg-amber-950/30',
-    border: 'border-amber-200 dark:border-amber-800',
+    primaryDeliverable: 'Output: Full SRS & Architecture Blueprint',
     deliverables: [
       'Comprehensive Requirement Specification Document (SRS)',
       'Technical Feasibility Assessment & Risk Matrix',
@@ -34,8 +33,7 @@ const PROCESS_STEPS = [
     subtitle: 'We define how your product will win in the market — identifying user personas, competitive moats, and monetization models.',
     icon: Compass,
     color: 'from-orange-500 to-rose-600',
-    lightBg: 'bg-orange-50 dark:bg-orange-950/30',
-    border: 'border-orange-200 dark:border-orange-800',
+    primaryDeliverable: 'Output: User Personas & GTM Roadmap',
     deliverables: [
       'Target Audience & User Persona Mapping',
       'Competitor Benchmarking & Feature Differentiation',
@@ -50,8 +48,7 @@ const PROCESS_STEPS = [
     subtitle: 'Crafting beautiful, modern interfaces with intuitive user flows that convert casual visitors into loyal daily users.',
     icon: Palette,
     color: 'from-purple-500 to-indigo-600',
-    lightBg: 'bg-purple-50 dark:bg-purple-950/30',
-    border: 'border-purple-200 dark:border-purple-800',
+    primaryDeliverable: 'Output: Clickable Figma Prototype & Design System',
     deliverables: [
       'Low-Fidelity & High-Fidelity Wireframes in Figma',
       'Clickable Interactive Prototypes for User Testing',
@@ -66,8 +63,7 @@ const PROCESS_STEPS = [
     subtitle: 'Writing high-performance, modular, testable client code for both web and mobile platforms with pixel perfection.',
     icon: Code2,
     color: 'from-blue-500 to-cyan-600',
-    lightBg: 'bg-blue-50 dark:bg-blue-950/30',
-    border: 'border-blue-200 dark:border-blue-800',
+    primaryDeliverable: 'Output: Native Flutter Mobile & React/Next.js Web',
     deliverables: [
       'Cross-Platform Mobile Apps in Flutter',
       'High-Performance Web Apps in React & Next.js',
@@ -82,13 +78,12 @@ const PROCESS_STEPS = [
     subtitle: 'Architecting scalable server infrastructure, high-concurrency microservices, and proprietary algorithms tailored to your domain.',
     icon: Server,
     color: 'from-emerald-500 to-teal-600',
-    lightBg: 'bg-emerald-50 dark:bg-emerald-950/30',
-    border: 'border-emerald-200 dark:border-emerald-800',
+    primaryDeliverable: 'Output: .NET 10 Microservices & Node.js APIs',
     deliverables: [
       'High-Throughput Microservices in .NET 10 & C#',
       'Event-Driven RESTful APIs with Node.js & Express',
-      'Custom Algorithms (Matching, Pricing, Search & Business Rules)',
-      'Bank-Grade Security, Role-Based Access & Encrypted Storage'
+      'Custom Algorithms (Matching, Pricing, Search & Rules)',
+      'Bank-Grade Security, Role-Based Access & Encryption'
     ]
   },
   {
@@ -98,13 +93,12 @@ const PROCESS_STEPS = [
     subtitle: 'Zero-stress production launch. We handle all developer accounts, review guidelines, store assets, and live web deployment.',
     icon: Rocket,
     color: 'from-rose-500 to-amber-600',
-    lightBg: 'bg-rose-50 dark:bg-rose-950/30',
-    border: 'border-rose-200 dark:border-rose-800',
+    primaryDeliverable: 'Output: Live on App Store, Play Store & Web Domain',
     deliverables: [
-      'Apple App Store Approval, Certificates & TestFlight Distribution',
-      'Google Play Store AAB Builds, Privacy & Policy Compliance',
-      'Website Live Deployment with Custom Domain & Free SSL',
-      'Live Post-Launch Monitoring, Analytics & 24/7 SLA Support'
+      'Apple App Store Approval, Certificates & TestFlight',
+      'Google Play Store AAB Builds, Privacy & Compliance',
+      'Website Live Deployment with Custom Domain & SSL',
+      'Live Post-Launch Monitoring & 24/7 SLA Support'
     ]
   }
 ];
@@ -339,7 +333,7 @@ ${formData.notes.trim() || 'No initial notes provided'}
                   </AnimatePresence>
                 </span>
                 <br />
-                into a Live App on App Store, Play Store &amp; Web
+                into a Live App
               </motion.h1>
 
               {/* CTA Buttons */}
@@ -833,10 +827,9 @@ ${formData.notes.trim() || 'No initial notes provided'}
           </p>
         </div>
 
-        <div className="space-y-10">
+        <div className="space-y-8">
           {PROCESS_STEPS.map((step, idx) => {
             const Icon = step.icon;
-            const isEven = idx % 2 === 1;
 
             return (
               <motion.div
@@ -844,52 +837,71 @@ ${formData.notes.trim() || 'No initial notes provided'}
                 initial={{ opacity: 0, y: 25 }}
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true, margin: '-50px' }}
-                transition={{ duration: 0.5 }}
-                className={`flex flex-col lg:flex-row gap-8 lg:gap-12 items-center p-8 sm:p-10 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm hover:shadow-xl hover:border-amber-400/50 transition-all ${
-                  isEven ? 'lg:flex-row-reverse' : ''
-                }`}
+                transition={{ duration: 0.5, delay: idx * 0.05 }}
+                className="group relative overflow-hidden rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-sm hover:shadow-xl hover:border-amber-400/50 transition-all duration-300"
               >
-                {/* Visual / Badge Side */}
-                <div className="w-full lg:w-5/12">
-                  <div className={`rounded-3xl p-8 sm:p-10 ${step.lightBg} border ${step.border} relative overflow-hidden`}>
-                    <div className="flex items-center justify-between mb-6">
-                      <span className="text-4xl sm:text-5xl font-black text-slate-400 dark:text-slate-600 font-mono">
-                        {step.step}
+                {/* Sleek Top Accent Stripe */}
+                <div className={`h-1.5 w-full bg-gradient-to-r ${step.color}`} />
+
+                <div className="p-6 sm:p-8 lg:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+                  {/* Left Column: Stage, Heading & Core Narrative (5 cols) */}
+                  <div className="lg:col-span-5 space-y-4">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="font-mono text-xs font-black px-3 py-1 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-950 tracking-wider shadow-sm">
+                        PHASE {step.step}
                       </span>
-                      <div className={`w-14 h-14 rounded-2xl bg-gradient-to-br ${step.color} text-white flex items-center justify-center shadow-lg`}>
-                        <Icon className="w-7 h-7" />
-                      </div>
+                      <span className="text-xs font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/60 px-3 py-1 rounded-full border border-amber-200/60 dark:border-amber-800/60">
+                        {step.badge}
+                      </span>
                     </div>
-                    
-                    <span className="inline-block text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 shadow-sm mb-3">
-                      {step.badge}
-                    </span>
-                    <h3 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white leading-snug">
-                      {step.title}
-                    </h3>
-                    <p className="text-sm text-slate-600 dark:text-slate-400 mt-3 leading-relaxed">
+
+                    <div className="flex items-start gap-3.5 pt-1">
+                      <div className={`w-12 h-12 rounded-2xl bg-gradient-to-br ${step.color} text-white flex items-center justify-center shrink-0 shadow-lg shadow-orange-500/15 group-hover:scale-105 transition-transform duration-300`}>
+                        <Icon className="w-6 h-6" />
+                      </div>
+                      <h3 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white leading-tight">
+                        {step.title}
+                      </h3>
+                    </div>
+
+                    <p className="text-sm sm:text-[15px] text-slate-600 dark:text-slate-400 leading-relaxed">
                       {step.subtitle}
                     </p>
-                  </div>
-                </div>
 
-                {/* Deliverables / Content Side */}
-                <div className="w-full lg:w-7/12">
-                  <h4 className="text-xs font-extrabold uppercase tracking-widest text-slate-400 dark:text-slate-500 mb-4">
-                    Key Outputs &amp; Deliverables
-                  </h4>
-                  <ul className="space-y-3.5">
-                    {step.deliverables.map((item, dIdx) => (
-                      <li key={dIdx} className="flex items-start gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-150 dark:border-slate-800">
-                        <div className="w-5 h-5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 mt-0.5">
-                          <Check className="w-3.5 h-3.5" />
+                    <div className="pt-2 flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
+                      <span>{step.primaryDeliverable}</span>
+                    </div>
+                  </div>
+
+                  {/* Right Column: 2x2 Clean Deliverables Grid (7 cols) */}
+                  <div className="lg:col-span-7 bg-slate-50/80 dark:bg-slate-800/40 rounded-2xl p-5 sm:p-6 border border-slate-200/60 dark:border-slate-800">
+                    <div className="flex items-center justify-between mb-4 pb-2.5 border-b border-slate-200/70 dark:border-slate-700/60">
+                      <span className="text-xs font-extrabold uppercase tracking-widest text-slate-500 dark:text-slate-400 flex items-center gap-2">
+                        <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                        Key Outputs &amp; Deliverables
+                      </span>
+                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-700/70">
+                        4 Verified Outputs
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {step.deliverables.map((item, dIdx) => (
+                        <div
+                          key={dIdx}
+                          className="group/item p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700/70 hover:border-amber-400/60 dark:hover:border-amber-400/60 hover:shadow-md transition-all flex items-start gap-3"
+                        >
+                          <div className="w-5 h-5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 mt-0.5 border border-emerald-200/60 dark:border-emerald-800/60 group-hover/item:bg-emerald-500 group-hover/item:text-white transition-colors">
+                            <Check className="w-3.5 h-3.5" />
+                          </div>
+                          <span className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200 leading-snug">
+                            {item}
+                          </span>
                         </div>
-                        <span className="text-sm sm:text-base text-slate-700 dark:text-slate-200 font-medium">
-                          {item}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </motion.div>
             );

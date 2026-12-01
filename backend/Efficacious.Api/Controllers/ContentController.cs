@@ -1,7 +1,12 @@
+using System.Net.Mail;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Efficacious.Api.Data;
 using Efficacious.Api.Models;
+using Efficacious.Api.Security;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.OutputCaching;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace Efficacious.Api.Controllers;
@@ -16,16 +21,22 @@ public class NewsletterDto
 public class ContentController : ControllerBase
 {
     private readonly AppDbContext _context;
+    private readonly IOutputCacheStore _cacheStore;
+    private readonly ILogger<ContentController> _logger;
+    private static readonly Regex SafeKeyRegex = new(@"^[a-zA-Z0-9_-]{1,64}$", RegexOptions.Compiled);
 
-    public ContentController(AppDbContext context)
+    public ContentController(AppDbContext context, IOutputCacheStore cacheStore, ILogger<ContentController> logger)
     {
         _context = context;
+        _cacheStore = cacheStore;
+        _logger = logger;
     }
 
     [HttpGet]
+    [OutputCache(PolicyName = "PublicContent")]
     public async Task<IActionResult> GetAllContent()
     {
-        var items = await _context.WebsiteContents.ToListAsync();
+        var items = await _context.WebsiteContents.AsNoTracking().ToListAsync();
         var result = new Dictionary<string, object?>();
 
         foreach (var item in items)
@@ -45,6 +56,7 @@ public class ContentController : ControllerBase
     }
 
     [HttpGet("status")]
+    [AdminAuthorize]
     public async Task<IActionResult> GetStatus()
     {
         var dbPath = Path.Combine(AppContext.BaseDirectory, "Efficacious.db");
@@ -60,7 +72,7 @@ public class ContentController : ControllerBase
         }
         catch (Exception ex)
         {
-            errorDetail = $"Directory not writable by IIS worker: {ex.Message}";
+            errorDetail = $"Directory not writable: {ex.Message}";
         }
 
         int contentCount = 0;
@@ -70,34 +82,39 @@ public class ContentController : ControllerBase
         }
         catch (Exception ex)
         {
-            errorDetail = (errorDetail != null ? errorDetail + " | " : "") + $"Database query error: {ex.Message}";
+            errorDetail = (errorDetail != null ? errorDetail + " | " : "") + $"Database error: {ex.Message}";
         }
 
         return Ok(new
         {
             status = dirWritable ? "Healthy" : "Permissions Issue",
-            baseDirectory = AppContext.BaseDirectory,
-            dbPath,
             dbFileExists = System.IO.File.Exists(dbPath),
             directoryWritable = dirWritable,
             totalContentKeys = contentCount,
-            permissionGuidance = dirWritable ? "All permissions OK" : "Grant 'IIS_IUSRS' Modify & Write permissions on this directory so SQLite can save data and write WAL logs.",
             error = errorDetail
         });
     }
 
     [HttpGet("{key}")]
+    [OutputCache(PolicyName = "PublicContent")]
     public async Task<IActionResult> GetContentByKey(string key)
     {
-        var item = await _context.WebsiteContents.FindAsync(key);
+        if (string.IsNullOrWhiteSpace(key) || !SafeKeyRegex.IsMatch(key))
+            return BadRequest(new { error = "Invalid content key format" });
+
+        var item = await _context.WebsiteContents.AsNoTracking().FirstOrDefaultAsync(x => x.Key == key);
         if (item == null) return NotFound(new { error = $"Content for key '{key}' not found" });
         return Content(item.DataJson, "application/json");
     }
 
     [HttpPost("{key}")]
     [HttpPut("{key}")]
+    [AdminAuthorize]
     public async Task<IActionResult> SaveContentByKey(string key, [FromBody] JsonElement payload)
     {
+        if (string.IsNullOrWhiteSpace(key) || !SafeKeyRegex.IsMatch(key))
+            return BadRequest(new { success = false, error = "Invalid content key format" });
+
         try
         {
             var json = JsonSerializer.Serialize(payload);
@@ -119,73 +136,88 @@ public class ContentController : ControllerBase
             }
 
             await _context.SaveChangesAsync();
+            await _cacheStore.EvictByTagAsync("public-content", default);
             return Ok(new { success = true, key });
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[ContentController ERROR] SaveContentByKey failed for '{key}': {ex.Message}");
+            _logger.LogError(ex, "[ContentController] SaveContentByKey failed for '{Key}'", key);
             return StatusCode(500, new
             {
                 success = false,
-                error = ex.Message,
-                innerError = ex.InnerException?.Message,
-                detail = "Database write failed. Ensure the IIS Application Pool identity (IIS_IUSRS) has 'Modify' and 'Write' permissions on Efficacious.db and the API directory."
+                error = "Failed to save website content. Please verify server database write permissions."
             });
         }
     }
 
-    // --- Dedicated Section Tables Endpoints ---
+    // --- Dedicated Section Tables Endpoints (Cached for High Traffic) ---
 
     [HttpGet("table/blogs")]
-    public async Task<IActionResult> GetBlogsTable() => Ok(await _context.Blogs.ToListAsync());
+    [OutputCache(PolicyName = "PublicContent")]
+    public async Task<IActionResult> GetBlogsTable() => Ok(await _context.Blogs.AsNoTracking().ToListAsync());
 
     [HttpGet("table/careers")]
-    public async Task<IActionResult> GetCareersTable() => Ok(await _context.Careers.ToListAsync());
+    [OutputCache(PolicyName = "PublicContent")]
+    public async Task<IActionResult> GetCareersTable() => Ok(await _context.Careers.AsNoTracking().ToListAsync());
 
     [HttpGet("table/galleries")]
-    public async Task<IActionResult> GetGalleriesTable() => Ok(await _context.Galleries.ToListAsync());
+    [OutputCache(PolicyName = "PublicContent")]
+    public async Task<IActionResult> GetGalleriesTable() => Ok(await _context.Galleries.AsNoTracking().ToListAsync());
 
     [HttpGet("table/contacts")]
-    public async Task<IActionResult> GetContactsTable() => Ok(await _context.CompanyContacts.ToListAsync());
+    [OutputCache(PolicyName = "PublicContent")]
+    public async Task<IActionResult> GetContactsTable() => Ok(await _context.CompanyContacts.AsNoTracking().ToListAsync());
 
     [HttpGet("table/news")]
-    public async Task<IActionResult> GetNewsTable() => Ok(await _context.NewsArticles.ToListAsync());
+    [OutputCache(PolicyName = "PublicContent")]
+    public async Task<IActionResult> GetNewsTable() => Ok(await _context.NewsArticles.AsNoTracking().ToListAsync());
 
     [HttpGet("table/partners")]
-    public async Task<IActionResult> GetPartnersTable() => Ok(await _context.Partners.ToListAsync());
+    [OutputCache(PolicyName = "PublicContent")]
+    public async Task<IActionResult> GetPartnersTable() => Ok(await _context.Partners.AsNoTracking().ToListAsync());
 
     [HttpGet("table/portfolios")]
-    public async Task<IActionResult> GetPortfoliosTable() => Ok(await _context.Portfolios.ToListAsync());
+    [OutputCache(PolicyName = "PublicContent")]
+    public async Task<IActionResult> GetPortfoliosTable() => Ok(await _context.Portfolios.AsNoTracking().ToListAsync());
 
     [HttpGet("table/services")]
-    public async Task<IActionResult> GetServicesTable() => Ok(await _context.Services.ToListAsync());
+    [OutputCache(PolicyName = "PublicContent")]
+    public async Task<IActionResult> GetServicesTable() => Ok(await _context.Services.AsNoTracking().ToListAsync());
 
     [HttpGet("table/team")]
-    public async Task<IActionResult> GetTeamTable() => Ok(await _context.TeamMembers.OrderBy(t => t.OrderIndex).ToListAsync());
+    [OutputCache(PolicyName = "PublicContent")]
+    public async Task<IActionResult> GetTeamTable() => Ok(await _context.TeamMembers.AsNoTracking().OrderBy(t => t.OrderIndex).ToListAsync());
 
     [HttpGet("table/about")]
-    public async Task<IActionResult> GetAboutTable() => Ok(await _context.AboutContents.ToListAsync());
+    [OutputCache(PolicyName = "PublicContent")]
+    public async Task<IActionResult> GetAboutTable() => Ok(await _context.AboutContents.AsNoTracking().ToListAsync());
 
     [HttpGet("table/testimonials")]
-    public async Task<IActionResult> GetTestimonialsTable() => Ok(await _context.Testimonials.ToListAsync());
+    [OutputCache(PolicyName = "PublicContent")]
+    public async Task<IActionResult> GetTestimonialsTable() => Ok(await _context.Testimonials.AsNoTracking().ToListAsync());
 
     [HttpGet("table/clients")]
-    public async Task<IActionResult> GetClientsTable() => Ok(await _context.Clients.ToListAsync());
+    [OutputCache(PolicyName = "PublicContent")]
+    public async Task<IActionResult> GetClientsTable() => Ok(await _context.Clients.AsNoTracking().ToListAsync());
 
     [HttpGet("table/settings")]
-    public async Task<IActionResult> GetSystemSettings() => Ok(await _context.SystemSettings.ToListAsync());
+    [OutputCache(PolicyName = "PublicContent")]
+    public async Task<IActionResult> GetSystemSettings() => Ok(await _context.SystemSettings.AsNoTracking().ToListAsync());
 
     [HttpPost("table/newsletter")]
+    [EnableRateLimiting("email")]
     public async Task<IActionResult> SubscribeNewsletter([FromBody] NewsletterDto dto)
     {
-        if (string.IsNullOrWhiteSpace(dto.Email)) return BadRequest(new { error = "Email is required" });
+        var email = (dto?.Email ?? string.Empty).Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(email) || email.Length > 200 || !MailAddress.TryCreate(email, out _))
+            return BadRequest(new { error = "A valid email address is required" });
 
-        var existing = await _context.NewsletterSubscribers.FirstOrDefaultAsync(s => s.Email == dto.Email.Trim().ToLower());
+        var existing = await _context.NewsletterSubscribers.FirstOrDefaultAsync(s => s.Email == email);
         if (existing == null)
         {
             _context.NewsletterSubscribers.Add(new NewsletterSubscriber
             {
-                Email = dto.Email.Trim().ToLower(),
+                Email = email,
                 SubscribedAt = DateTime.UtcNow.ToString("o"),
                 IsActive = 1
             });

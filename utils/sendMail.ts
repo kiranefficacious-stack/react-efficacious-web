@@ -215,12 +215,12 @@ export function getCandidateEndpoints(): string[] {
     ];
   }
 
-  // On live server (wp.efficacious.co.in or custom domain)
+  // On live server (efficacious.co.in, wp.efficacious.co.in or custom domain)
   return [
-    'http://efficacious.co.in/api/send-email',
     `${origin}/api/send-email`,
     `${origin}/api/send-email.php`,
     `${origin}/api/send-email/index.php`,
+    'https://efficacious.co.in/api/send-email',
     godaddyPhpUrl
   ];
 }

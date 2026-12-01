@@ -1,7 +1,7 @@
-using System.Data;
 using System.Text;
 using System.Text.RegularExpressions;
 using Efficacious.Api.Data;
+using Efficacious.Api.Security;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -16,17 +16,24 @@ public class MigrateRequest
 
 [Route("[controller]")]
 [ApiController]
+[AdminAuthorize]
 public class MigrationController : ControllerBase
 {
     private readonly AppDbContext _context;
     private readonly IConfiguration _configuration;
     private readonly IWebHostEnvironment _env;
+    private readonly ILogger<MigrationController> _logger;
 
-    public MigrationController(AppDbContext context, IConfiguration configuration, IWebHostEnvironment env)
+    public MigrationController(
+        AppDbContext context,
+        IConfiguration configuration,
+        IWebHostEnvironment env,
+        ILogger<MigrationController> logger)
     {
         _context = context;
         _configuration = configuration;
         _env = env;
+        _logger = logger;
     }
 
     [HttpGet("status")]
@@ -104,7 +111,7 @@ public class MigrationController : ControllerBase
             return BadRequest(new
             {
                 success = false,
-                error = "A valid Microsoft SQL Server connection string is required (e.g. 'Server=YOUR_HOST,1433;Database=EfficaciousDb;User Id=...;Password=...;TrustServerCertificate=True;')."
+                error = "A valid Microsoft SQL Server connection string is required."
             });
         }
 
@@ -151,11 +158,11 @@ public class MigrationController : ControllerBase
         }
         catch (Exception ex)
         {
+            _logger.LogError(ex, "[Migration] MigrateToSqlServer failed");
             return StatusCode(500, new
             {
                 success = false,
-                error = ex.Message,
-                details = ex.InnerException?.Message
+                error = "Database migration failed. Check server logs for details."
             });
         }
     }
@@ -166,4 +173,3 @@ public class MigrationController : ControllerBase
         return Regex.Replace(conn, "(Password|Pwd)=[^;]*", "Password=******", RegexOptions.IgnoreCase);
     }
 }
-

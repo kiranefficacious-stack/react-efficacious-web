@@ -1,9 +1,15 @@
 import { useState, useEffect } from 'react';
-import logo from '../assets/logo.png';
-import { Menu, X, QrCode } from 'lucide-react';
+import logoLight from '../assets/logo.png';
+import logoDarkColor from '../assets/logo-color.png';
+import { Menu, X, Sun, Moon, ExternalLink } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
-export function Navbar() {
+interface NavbarProps {
+  isDark: boolean;
+  toggleTheme: () => void;
+}
+
+export function Navbar({ isDark, toggleTheme }: NavbarProps) {
   const [isScrolled, setIsScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -12,23 +18,33 @@ export function Navbar() {
       setIsScrolled(window.scrollY > 20);
     };
     window.addEventListener('scroll', handleScroll);
+    handleScroll();
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
   const navLinks = [
-    { name: 'How it Works', href: '#workflow' },
-    { name: 'Services', href: '#services' },
+    { name: 'Workflow', href: '#workflow' },
+    { name: 'App Preview', href: '#app-preview' },
+    { name: 'Industries', href: '#services' },
     { name: 'Features', href: '#features' },
     { name: 'Why Us', href: '#why-us' },
+    { name: 'Contact', href: '#contact' },
   ];
 
   return (
-    <nav className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${isScrolled ? 'bg-white border-b border-slate-200 shadow-sm' : 'bg-white border-b border-slate-200'}`}>
+    <nav
+      className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
+        isScrolled
+          ? 'bg-white/90 dark:bg-[#0B1120]/90 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 shadow-sm'
+          : 'bg-white/75 dark:bg-[#0B1120]/75 backdrop-blur-md border-b border-slate-200/50 dark:border-slate-800/50'
+      }`}
+    >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex justify-between items-center h-20">
+          {/* Brand Logo Only — Crisp Light/Dark Contrast */}
           <div className="flex-shrink-0">
-            <a 
-              href="#" 
+            <a
+              href="#"
               onClick={(e) => {
                 e.preventDefault();
                 if (window.scrollY < 20) {
@@ -37,75 +53,125 @@ export function Navbar() {
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }
               }}
-              className="inline-block cursor-pointer"
-              title="Smart Queue - Main Screen"
+              className="inline-flex items-center cursor-pointer group py-1"
+              title="e-Smart Queue - Main Screen"
             >
-              <img src={logo} alt="Smart Queue" className="h-12 w-auto -translate-y-[10px] hover:opacity-90 transition-opacity" />
+              <img
+                src={isDark ? logoDarkColor : logoLight}
+                alt="e-Smart Queue"
+                className="h-11 md:h-12 w-auto object-contain transition-transform duration-300 group-hover:scale-105"
+              />
             </a>
           </div>
-          
-          <div className="hidden md:flex items-center space-x-8">
+
+          {/* Desktop Navigation */}
+          <div className="hidden lg:flex items-center space-x-7">
             {navLinks.map((link) => (
-              <a key={link.name} href={link.href} className="text-sm font-medium text-slate-500 hover:text-primary-600 transition-colors">
+              <a
+                key={link.name}
+                href={link.href}
+                className="text-sm font-semibold text-slate-600 dark:text-slate-300 hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
+              >
                 {link.name}
               </a>
             ))}
-            <a 
-              href="https://esmartqueue.com/" 
-              target="_blank" 
-              rel="noopener noreferrer" 
-              className="text-sm font-semibold text-slate-500 hover:text-primary-600 transition-colors"
+          </div>
+
+          {/* Right Actions */}
+          <div className="hidden lg:flex items-center gap-3">
+            <button
+              onClick={toggleTheme}
+              aria-label="Toggle dark mode"
+              className="p-2.5 rounded-full bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
             >
-              Login
+              {isDark ? <Sun size={18} className="text-amber-400" /> : <Moon size={18} />}
+            </button>
+
+            <a
+              href="https://esmartqueue.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-700 dark:text-slate-200 hover:text-primary-600 dark:hover:text-primary-400 px-3 py-2 transition-colors"
+            >
+              <span>Portal Login</span>
+              <ExternalLink size={13} />
             </a>
-            <a href="#contact" className="inline-flex items-center justify-center px-5 py-2 text-sm font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors">
+
+            <a
+              href="#contact"
+              className="inline-flex items-center justify-center px-5 py-2.5 text-sm font-bold text-white bg-gradient-to-r from-[#7C40ED] via-[#8B5CF6] to-[#E48100] hover:shadow-lg hover:shadow-primary-500/25 rounded-xl transition-all hover:scale-[1.02] active:scale-95"
+            >
               Partner with Us
             </a>
           </div>
 
-          <div className="md:hidden flex items-center">
-            <button onClick={() => setMobileMenuOpen(!mobileMenuOpen)} className="text-slate-600 hover:text-slate-900">
+          {/* Mobile Controls */}
+          <div className="lg:hidden flex items-center gap-2">
+            <button
+              onClick={toggleTheme}
+              aria-label="Toggle dark mode"
+              className="p-2 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
+            >
+              {isDark ? <Sun size={18} className="text-amber-400" /> : <Moon size={18} />}
+            </button>
+            <button
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              aria-label="Toggle menu"
+              className="p-2 text-slate-700 dark:text-slate-200 hover:text-primary-600"
+            >
               {mobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
             </button>
           </div>
         </div>
       </div>
 
+      {/* Mobile Menu Drawer */}
       <AnimatePresence>
         {mobileMenuOpen && (
-          <motion.div 
+          <motion.div
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
-            className="md:hidden bg-white border-b border-slate-200 overflow-hidden"
+            className="lg:hidden bg-white dark:bg-[#0B1120] border-b border-slate-200 dark:border-slate-800 overflow-hidden"
           >
-            <div className="px-4 pt-2 pb-6 space-y-2">
+            <div className="px-4 pt-3 pb-6 space-y-1.5">
+              <a
+                href="/"
+                onClick={() => setMobileMenuOpen(false)}
+                className="block px-3 py-2.5 text-sm font-bold text-[#E48100] bg-amber-50 dark:bg-amber-950/30 rounded-lg mb-2"
+              >
+                ← Back to Efficacious Main Site
+              </a>
+
               {navLinks.map((link) => (
-                <a 
-                  key={link.name} 
+                <a
+                  key={link.name}
                   href={link.href}
                   onClick={() => setMobileMenuOpen(false)}
-                  className="block px-3 py-3 text-base font-medium text-slate-700 hover:text-primary-600 hover:bg-slate-50 rounded-md"
+                  className="block px-3 py-2.5 text-base font-semibold text-slate-700 dark:text-slate-200 hover:text-primary-600 dark:hover:text-primary-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 rounded-lg"
                 >
                   {link.name}
                 </a>
               ))}
-              <a 
-                href="https://esmartqueue.com/"
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => setMobileMenuOpen(false)}
-                className="block w-full text-center mt-2 px-4 py-3 text-base font-semibold text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg"
-              >
-                Login
-              </a>
-              <a 
-                href="#contact"
-                onClick={() => setMobileMenuOpen(false)}
-                className="block w-full text-center mt-4 px-4 py-3 text-base font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg"
-              >
-                Partner with Us
-              </a>
+
+              <div className="pt-3 grid grid-cols-2 gap-2.5">
+                <a
+                  href="https://esmartqueue.com/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex items-center justify-center gap-1.5 px-4 py-3 text-sm font-bold text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl"
+                >
+                  Portal Login
+                </a>
+                <a
+                  href="#contact"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex items-center justify-center px-4 py-3 text-sm font-bold text-white bg-gradient-to-r from-[#7C40ED] to-[#E48100] rounded-xl"
+                >
+                  Partner with Us
+                </a>
+              </div>
             </div>
           </motion.div>
         )}

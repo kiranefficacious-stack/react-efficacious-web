@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ChevronLeft, ChevronRight, MapPin, Search, QrCode,
-  Navigation, X, Info, Home, Ticket, CalendarDays, Smartphone
+  Navigation, X, Info, Home, Ticket, CalendarDays, Smartphone, Play, Pause
 } from 'lucide-react';
 
 // ── QR Code SVG ─────────────────────────────────────────────────────
@@ -301,8 +301,9 @@ function TicketScreen() {
       <div className="flex-1 bg-slate-50 overflow-y-auto pt-2">
         {/* QR */}
         <div className="flex justify-center mb-2">
-          <div className="w-28 h-28 bg-white rounded-2xl shadow-lg p-3">
+          <div className="relative w-28 h-28 bg-white rounded-2xl shadow-lg p-3 overflow-hidden">
             <QRCodeSVG/>
+            <div className="absolute left-2 right-2 h-0.5 bg-gradient-to-r from-transparent via-primary-500 to-transparent shadow-[0_0_8px_#7C40ED] animate-qr-scan" />
           </div>
         </div>
         <div className="px-4 text-center mb-1">
@@ -399,9 +400,10 @@ function LocationScreen() {
             <span className="text-[8px] text-slate-400">Search your location...</span>
           </div>
         </div>
-        {/* Pin */}
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-full z-10">
-          <MapPin size={22} className="text-purple-600 drop-shadow-lg" fill="#9333ea"/>
+        {/* Pin with Radar Pulse */}
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-full z-10 flex items-center justify-center">
+          <span className="absolute bottom-0 w-8 h-8 rounded-full bg-purple-500/40 animate-ping" />
+          <MapPin size={22} className="relative text-purple-600 drop-shadow-lg" fill="#9333ea"/>
         </div>
         {/* Coordinates */}
         <div className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-slate-900/75 text-white text-[7.5px] px-3 py-1 rounded-full font-mono tracking-wide backdrop-blur-sm z-10">
@@ -492,40 +494,58 @@ const SCREENS = [
 export function AppPreview() {
   const [active, setActive] = useState(0);
   const [dir, setDir] = useState(1);
+  const [autoPlay, setAutoPlay] = useState(true);
+
+  useEffect(() => {
+    if (!autoPlay) return;
+    const timer = setInterval(() => {
+      setDir(1);
+      setActive((prevIdx) => (prevIdx + 1) % SCREENS.length);
+    }, 3800);
+    return () => clearInterval(timer);
+  }, [autoPlay]);
 
   function goTo(next: number) {
     setDir(next > active ? 1 : -1);
     setActive(next);
   }
-  function prev() { goTo((active - 1 + SCREENS.length) % SCREENS.length); }
-  function next() { goTo((active + 1) % SCREENS.length); }
+  function prev() { setAutoPlay(false); goTo((active - 1 + SCREENS.length) % SCREENS.length); }
+  function next() { setAutoPlay(false); goTo((active + 1) % SCREENS.length); }
 
   const { component: ActiveScreen } = SCREENS[active];
 
   return (
-    <section id="app-preview" className="py-24 bg-slate-900 relative overflow-hidden scroll-mt-20">
-      {/* Background glow */}
-      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[700px] h-[500px] bg-primary-600/10 blur-[120px] rounded-full pointer-events-none"/>
-      <div className="absolute bottom-0 right-1/4 w-80 h-80 bg-primary-500/5 blur-3xl rounded-full pointer-events-none"/>
+    <section id="app-preview" className="py-24 bg-[#0B1120] relative overflow-hidden scroll-mt-20 border-y border-slate-800/80">
+      {/* Animated Dot & Grid Pattern + Glow */}
+      <div className="absolute inset-0 bg-eff-dots opacity-35 pointer-events-none" />
+      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[750px] h-[500px] bg-primary-600/15 blur-[130px] rounded-full pointer-events-none"/>
+      <div className="absolute bottom-0 right-1/4 w-96 h-96 bg-[#E48100]/10 blur-[120px] rounded-full pointer-events-none"/>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
         {/* Section Header */}
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true }}
           transition={{ duration: 0.5 }}
-          className="text-center mb-16"
+          className="text-center mb-14"
         >
-          <span className="inline-flex items-center gap-2 px-4 py-1.5 bg-primary-600/20 text-primary-400 text-xs font-bold uppercase tracking-widest rounded-full mb-5">
-            <Smartphone size={13}/> Mobile App
+          <span className="inline-flex items-center gap-2 px-4 py-1.5 bg-primary-600/20 border border-primary-500/30 text-primary-300 text-xs font-bold uppercase tracking-widest rounded-full mb-5">
+            <Smartphone size={13}/> Mobile App Experience
           </span>
-          <h2 className="font-display font-extrabold text-4xl md:text-5xl text-white mb-4 tracking-tight">
+          <h2 className="font-display font-black text-4xl md:text-5xl text-white mb-4 tracking-tight">
             Powerful App in Your Hands
           </h2>
-          <p className="text-slate-400 text-lg max-w-xl mx-auto leading-relaxed">
-            Book appointments, track queues in real-time, and scan QR codes — from a single, beautiful interface.
+          <p className="text-slate-400 text-lg max-w-xl mx-auto leading-relaxed mb-6">
+            Book appointments, track queues in real-time, and scan QR codes — from a single, ultra-fast Flutter mobile interface.
           </p>
+          <button
+            onClick={() => setAutoPlay((p) => !p)}
+            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-slate-200 transition-colors cursor-pointer"
+          >
+            {autoPlay ? <Pause size={12} className="text-amber-400" /> : <Play size={12} className="text-emerald-400" />}
+            <span>{autoPlay ? 'Auto-Tour Active' : 'Paused • Click to Auto-Tour'}</span>
+          </button>
         </motion.div>
 
         {/* Main layout */}
@@ -544,7 +564,7 @@ export function AppPreview() {
               id="app-preview-prev-btn"
               onClick={prev}
               aria-label="Previous screen"
-              className="w-10 h-10 rounded-full bg-white/10 hover:bg-primary-600/40 border border-white/10 hover:border-primary-500/50 flex items-center justify-center text-white transition-all hover:scale-110"
+              className="w-10 h-10 rounded-full bg-white/10 hover:bg-primary-600/40 border border-white/10 hover:border-primary-500/50 flex items-center justify-center text-white transition-all hover:scale-110 cursor-pointer"
             >
               <ChevronLeft size={18}/>
             </button>
@@ -570,7 +590,7 @@ export function AppPreview() {
               id="app-preview-next-btn"
               onClick={next}
               aria-label="Next screen"
-              className="w-10 h-10 rounded-full bg-white/10 hover:bg-primary-600/40 border border-white/10 hover:border-primary-500/50 flex items-center justify-center text-white transition-all hover:scale-110"
+              className="w-10 h-10 rounded-full bg-white/10 hover:bg-primary-600/40 border border-white/10 hover:border-primary-500/50 flex items-center justify-center text-white transition-all hover:scale-110 cursor-pointer"
             >
               <ChevronRight size={18}/>
             </button>
@@ -582,7 +602,7 @@ export function AppPreview() {
             whileInView={{ opacity: 1, x: 0 }}
             viewport={{ once: true }}
             transition={{ duration: 0.6, delay: 0.2 }}
-            className="flex flex-col gap-2.5 w-full max-w-xs"
+            className="flex flex-col gap-3 w-full max-w-sm"
           >
             {SCREENS.map((s, i) => {
               const Icon = s.icon;
@@ -591,21 +611,30 @@ export function AppPreview() {
                 <button
                   key={s.id}
                   id={`app-screen-tab-${s.id}`}
-                  onClick={() => goTo(i)}
-                  className={`text-left flex items-center gap-4 px-5 py-3.5 rounded-2xl transition-all duration-200 border ${
+                  onClick={() => { setAutoPlay(false); goTo(i); }}
+                  className={`relative overflow-hidden text-left flex items-center gap-4 px-5 py-4 rounded-2xl transition-all duration-200 border cursor-pointer ${
                     isActive
-                      ? 'bg-primary-600 border-primary-500 shadow-lg shadow-primary-600/30'
+                      ? 'bg-gradient-to-r from-primary-600 to-purple-700 border-primary-400/60 shadow-lg shadow-primary-600/30'
                       : 'bg-white/5 border-white/10 hover:bg-white/10 hover:border-white/20'
                   }`}
                 >
-                  <div className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 transition-colors ${isActive ? 'bg-white/20' : 'bg-white/10'}`}>
-                    <Icon size={16} className={isActive ? 'text-white' : 'text-slate-400'}/>
+                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 transition-colors ${isActive ? 'bg-white/20' : 'bg-white/10'}`}>
+                    <Icon size={17} className={isActive ? 'text-white' : 'text-slate-400'}/>
                   </div>
                   <div>
-                    <p className={`font-bold text-sm leading-tight ${isActive ? 'text-white' : 'text-slate-300'}`}>{s.label}</p>
-                    <p className={`text-xs mt-0.5 ${isActive ? 'text-primary-200' : 'text-slate-500'}`}>{s.desc}</p>
+                    <p className={`font-bold text-sm leading-tight ${isActive ? 'text-white' : 'text-slate-200'}`}>{s.label}</p>
+                    <p className={`text-xs mt-0.5 ${isActive ? 'text-primary-100' : 'text-slate-400'}`}>{s.desc}</p>
                   </div>
-                  {isActive && <div className="ml-auto w-1.5 h-1.5 rounded-full bg-white/60"/>}
+                  {isActive && <div className="ml-auto w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]"/>}
+                  {isActive && autoPlay && (
+                    <motion.div
+                      key={`prog-${active}`}
+                      initial={{ width: '0%' }}
+                      animate={{ width: '100%' }}
+                      transition={{ duration: 3.8, ease: 'linear' }}
+                      className="absolute bottom-0 left-0 h-0.5 bg-gradient-to-r from-amber-400 to-white"
+                    />
+                  )}
                 </button>
               );
             })}
@@ -617,9 +646,9 @@ export function AppPreview() {
           {SCREENS.map((_, i) => (
             <button
               key={i}
-              onClick={() => goTo(i)}
+              onClick={() => { setAutoPlay(false); goTo(i); }}
               aria-label={`Go to screen ${i + 1}`}
-              className={`rounded-full transition-all duration-300 ${i === active ? 'w-6 h-2 bg-primary-500' : 'w-2 h-2 bg-white/25 hover:bg-white/40'}`}
+              className={`rounded-full transition-all duration-300 cursor-pointer ${i === active ? 'w-7 h-2 bg-gradient-to-r from-primary-500 to-amber-500' : 'w-2 h-2 bg-white/25 hover:bg-white/40'}`}
             />
           ))}
         </div>
